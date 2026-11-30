@@ -46,21 +46,21 @@ function buildZipArchive(entries) {
   const centralParts = [];
   let offset = 0;
 
-  // 同名ファイルの重複を回避
-  const usedNames = new Map();
+  // 同名ファイルの重複を確実に回避
+  const usedNames = new Set();
 
   for (const entry of entries) {
-    let safeName = String(entry.name || 'file.bin').replace(/^\/+/, '');
-    if (usedNames.has(safeName)) {
-      const count = usedNames.get(safeName) + 1;
-      usedNames.set(safeName, count);
-      const dotIdx = safeName.lastIndexOf('.');
+    const baseName = String(entry.name || 'file.bin').replace(/^\/+/, '');
+    let safeName = baseName;
+    let counter = 2;
+    while (usedNames.has(safeName)) {
+      const dotIdx = baseName.lastIndexOf('.');
       safeName = dotIdx > 0
-        ? `${safeName.slice(0, dotIdx)}_${count}${safeName.slice(dotIdx)}`
-        : `${safeName}_${count}`;
-    } else {
-      usedNames.set(safeName, 1);
+        ? `${baseName.slice(0, dotIdx)}_${counter}${baseName.slice(dotIdx)}`
+        : `${baseName}_${counter}`;
+      counter++;
     }
+    usedNames.add(safeName);
 
     const nameBytes = encoder.encode(safeName);
     const dataBytes = entry.data instanceof Uint8Array ? entry.data : new Uint8Array(entry.data);

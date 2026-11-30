@@ -42,6 +42,15 @@ function getCurrentMonthKey() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+// ローカルタイムゾーンでの今日の日付（YYYYMMDD）を取得
+function getLocalTodayStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}${m}${d}`;
+}
+
 // 月間利用回数を取得
 async function getMonthlyUsage() {
   const currentMonth = getCurrentMonthKey();
@@ -192,7 +201,13 @@ function waitForTabComplete(tabId, timeoutMs = 20000) {
     }, timeoutMs);
 
     function listener(updatedTabId, changeInfo, tab) {
-      if (updatedTabId === tabId && changeInfo.status === 'complete') {
+      if (
+        updatedTabId === tabId &&
+        changeInfo.status === 'complete' &&
+        tab &&
+        tab.url &&
+        tab.url !== 'about:blank'
+      ) {
         clearTimeout(timer);
         chrome.tabs.onUpdated.removeListener(listener);
         resolve(tab);
@@ -255,14 +270,6 @@ function encodeUtf8BomBase64(text) {
   return arrayBufferToBase64(encodeUtf8BomBytes(text).buffer);
 }
 
-function escapeCsv(val) {
-  const str = String(val ?? '');
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
 async function recordDownloadedOrderIds(newIds) {
   if (!newIds.length) return null;
   return new Promise((resolve) => {
@@ -323,45 +330,6 @@ async function renderTabAsPdf(tabId, filename, zipEntries = null) {
   }
   const pdfDataUrl = `data:application/pdf;base64,${pdfResult.data}`;
   await downloadDataUrl(pdfDataUrl, filename);
-}
-
-// 新規タブが開かれるのを少し待機（別タブで領収書が開くパターン対応）
-function waitForCreatedTab(openerTabId, timeoutMs = 2500) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      chrome.tabs.onCreated.removeListener(listener);
-      resolve(null);
-    }, timeoutMs);
-
-    function listener(tab) {
-      if (tab.openerTabId === openerTabId) {
-        clearTimeout(timer);
-        chrome.tabs.onCreated.removeListener(listener);
-        resolve(tab);
-      }
-    }
-
-    chrome.tabs.onCreated.addListener(listener);
-  });
-}
-
-// 新規ダウンロード開始を待機（楽天「発行する」ボタンで直接PDFが落ちるパターン対応）
-function waitForDownloadStart(timeoutMs = 3000) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      chrome.downloads.onCreated.removeListener(listener);
-      resolve(null);
-    }, timeoutMs);
-
-    function listener(downloadItem) {
-      if (downloadItem.url && downloadItem.url.startsWith('data:')) return;
-      clearTimeout(timer);
-      chrome.downloads.onCreated.removeListener(listener);
-      resolve(downloadItem);
-    }
-
-    chrome.downloads.onCreated.addListener(listener);
-  });
 }
 
 // タブを使って注文詳細ページから領収書を探し出しPDFを生成・保存
@@ -467,12 +435,23 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
 
     if (found && found.type === 'ready_to_click') {
       await new Promise((r) => setTimeout(r, 250));
-      const createdTabPromise = waitForCreatedTab(tabId, 6000);
-      const downloadStartPromise = waitForDownloadStart(6000);
       activeAutoDownloadFilename = item.filename;
 
-      // ネットワークレベルで application/pdf レスポンスを傍受
+      let startedDownload = null;
+      let newTab = null;
       let interceptedPdfUrl = null;
+
+      const onCreatedTab = (tab) => {
+        if (tab.openerTabId === tabId && !newTab) {
+          newTab = tab;
+        }
+      };
+      const onCreatedDownload = (downloadItem) => {
+        if (downloadItem.url && downloadItem.url.startsWith('data:')) return;
+        if (!startedDownload) {
+          startedDownload = downloadItem;
+        }
+      };
       const netListener = (source, method, params) => {
         if (source.tabId !== tabId) return;
         if (method === 'Network.responseReceived') {
@@ -483,6 +462,9 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
           }
         }
       };
+
+      chrome.tabs.onCreated.addListener(onCreatedTab);
+      chrome.downloads.onCreated.addListener(onCreatedDownload);
       await chrome.debugger.sendCommand({ tabId }, 'Network.enable').catch(() => {});
       chrome.debugger.onEvent.addListener(netListener);
 
@@ -508,10 +490,23 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
           returnByValue: true
         });
 
-        const [startedDownload, newTab] = await Promise.all([downloadStartPromise, createdTabPromise]);
+        // いずれか1つ（直接ダウンロード・別タブ・PDF通信傍受）が検知された時点で早期に待機終了（最大5秒）
+        for (let waitStep = 0; waitStep < 25; waitStep++) {
+          if (isCancelled || startedDownload || newTab || interceptedPdfUrl) break;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        if (startedDownload || newTab || interceptedPdfUrl) {
+          await new Promise((r) => setTimeout(r, 300));
+        }
         activeAutoDownloadFilename = null;
 
         if (startedDownload) {
+          if (zipEntries) {
+            const dlUrl = interceptedPdfUrl || startedDownload.finalUrl || startedDownload.url;
+            if (dlUrl && /^https?:/i.test(dlUrl)) {
+              await tryDownloadDirectPdf(dlUrl, item.filename, zipEntries).catch(() => false);
+            }
+          }
           item.pdfType = '楽天公式PDF';
           return true;
         }
@@ -580,6 +575,8 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
         item.pdfType = '領収書PDF(未遷移)';
         return true;
       } finally {
+        chrome.tabs.onCreated.removeListener(onCreatedTab);
+        chrome.downloads.onCreated.removeListener(onCreatedDownload);
         chrome.debugger.onEvent.removeListener(netListener);
         activeAutoDownloadFilename = null;
       }
@@ -713,14 +710,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       }
     }
 
-    if (!license.isPaid && successCount > 0) {
-      await incrementMonthlyUsage(successCount);
-    }
-
-    const historyCount = await recordDownloadedOrderIds(completedItems.map((it) => it.orderId));
-    const latestLicense = await getLicenseStatus();
-
-    const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const today = getLocalTodayStr();
 
     // Proプランのみ会計ソフト別CSV生成
     let csvInfo = null;
@@ -728,6 +718,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       csvInfo = buildFormattedCsv(completedItems, csvFormat, '楽天市場');
     }
 
+    // ZIP出力（またはCSV単体出力）を先に完了させてから無料枠・取得済み履歴を記録する
     if (zipOutput && zipEntries && zipEntries.length > 0) {
       if (csvInfo) {
         zipEntries.push({
@@ -742,6 +733,13 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       const csvDataUrl = `data:text/csv;charset=utf-8;base64,${encodeUtf8BomBase64(csvInfo.csvText)}`;
       await downloadDataUrl(csvDataUrl, `楽天領収書/${today}_楽天領収書_${csvInfo.fileSuffix}.csv`);
     }
+
+    if (!license.isPaid && successCount > 0) {
+      await incrementMonthlyUsage(successCount);
+    }
+
+    const historyCount = await recordDownloadedOrderIds(completedItems.map((it) => it.orderId));
+    const latestLicense = await getLicenseStatus();
 
     const finalMsg = sessionExpiredMsg
       ? `${sessionExpiredMsg} (${successCount}件保存済み)`

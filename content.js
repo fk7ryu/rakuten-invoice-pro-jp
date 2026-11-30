@@ -192,12 +192,16 @@
       if (!dragging) return;
       dragging = false;
       document.body.style.userSelect = '';
-      chrome.storage.local.set({
-        panelPos: {
-          top: parseInt(panel.style.top, 10) || 64,
-          left: parseInt(panel.style.left, 10) || 16
-        }
-      });
+      if (isContextValid()) {
+        try {
+          chrome.storage.local.set({
+            panelPos: {
+              top: parseInt(panel.style.top, 10) || 64,
+              left: parseInt(panel.style.left, 10) || 16
+            }
+          });
+        } catch (_) {}
+      }
     });
   }
 
@@ -545,11 +549,17 @@
     });
 
     document.getElementById('rkt-clear-history-btn').addEventListener('click', () => {
+      if (!isContextValid()) {
+        handleInvalidContext();
+        return;
+      }
       if (confirm('取得済みの注文履歴記録をリセットしますか？')) {
-        chrome.storage.local.set({ downloadedOrderIds: [] }, () => {
-          document.getElementById('rkt-history-count').textContent = '0';
-          updateStatus('取得済み履歴をリセットしました');
-        });
+        try {
+          chrome.storage.local.set({ downloadedOrderIds: [] }, () => {
+            document.getElementById('rkt-history-count').textContent = '0';
+            updateStatus('取得済み履歴をリセットしました');
+          });
+        } catch (_) {}
       }
     });
 
@@ -586,11 +596,15 @@
     document.getElementById('rkt-cancel-btn').addEventListener('click', cancelBatchProcess);
     document.getElementById('rkt-retry-btn').addEventListener('click', retryFailedItems);
 
-    chrome.storage.onChanged.addListener((changes) => {
-      if (changes.devProMode || changes.monthlyUsage) {
-        fetchLicenseStatus().then(renderLicenseUI);
-      }
-    });
+    if (isContextValid()) {
+      try {
+        chrome.storage.onChanged.addListener((changes) => {
+          if (changes.devProMode || changes.monthlyUsage) {
+            fetchLicenseStatus().then(renderLicenseUI);
+          }
+        });
+      } catch (_) {}
+    }
   }
 
   // 注文番号を含む最小のカード要素を汎用的に特定
@@ -794,17 +808,25 @@
           currentPage: state.currentPage + 1
         };
         updateStatus(`次ページへ移動中 (${state.currentPage}ページ目完了: ${state.items.length}件)...`, 0);
-        chrome.storage.local.set({ rktScanState: nextState }, () => {
-          setTimeout(() => {
-            if (!isCancelled) {
-              window.location.href = nextUrl;
-            }
-          }, 1000);
-        });
+        if (isContextValid()) {
+          try {
+            chrome.storage.local.set({ rktScanState: nextState }, () => {
+              setTimeout(() => {
+                if (!isCancelled) {
+                  window.location.href = nextUrl;
+                }
+              }, 1000);
+            });
+          } catch (_) {}
+        }
         return;
       }
 
-      chrome.storage.local.remove('rktScanState');
+      if (isContextValid()) {
+        try {
+          chrome.storage.local.remove('rktScanState');
+        } catch (_) {}
+      }
       setRunningState(false);
 
       scannedItems = state.items;
@@ -820,7 +842,11 @@
       }
     } catch (err) {
       console.error('[楽天領収書PDF] スキャンエラー:', err);
-      chrome.storage.local.remove('rktScanState');
+      if (isContextValid()) {
+        try {
+          chrome.storage.local.remove('rktScanState');
+        } catch (_) {}
+      }
       setRunningState(false);
       updateStatus(`エラー: ${err.message}`);
     }
@@ -906,6 +932,13 @@
       }
       targetItems = itemsToDownload.slice(0, license.remaining);
     }
+
+    // スキャン後に変更されたファイル名形式・プリセットを保存開始時に確実に反映
+    const currentTemplate = document.getElementById('rkt-filename-tpl').value.trim() || DEFAULT_SETTINGS.filenameTemplate;
+    targetItems = targetItems.map((it) => ({
+      ...it,
+      filename: buildFilename(currentTemplate, it)
+    }));
 
     lastFailedItems = [];
     document.getElementById('rkt-retry-btn').style.display = 'none';
