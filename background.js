@@ -345,62 +345,92 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
   await new Promise((r) => setTimeout(r, 1200));
   if (isCancelled) return false;
 
-  // すでに領収書ページでない場合、「領収書・請求書」セクションや「発行する」ボタンを探す（最大5秒ポーリング）
+  // すでに領収書ページでない場合、「領収書・請求書」セクションや「発行する」ボタンを探す（最大8秒ポーリング）
   if (!/receipt|ryoshusho/i.test(updatedTab.url || '')) {
     const safeNameJson = JSON.stringify(receiptName || '');
 
     let found = null;
-    for (let poll = 0; poll < 10; poll++) {
+    for (let poll = 0; poll < 16; poll++) {
       if (isCancelled) return false;
       const evalRes = await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
         expression: `(() => {
           const desiredName = ${safeNameJson};
           const setReactInput = (input, val) => {
+            input.focus();
             const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
             if (setter) setter.call(input, val);
             else input.value = val;
             input.dispatchEvent(new Event('input', { bubbles: true }));
             input.dispatchEvent(new Event('change', { bubbles: true }));
+            input.blur();
           };
 
-          // 1. 「領収書・請求書」セクション内の「発行する」ボタン（BUTTON）を最優先で探す
-          const allBtns = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"]'));
-          const issueBtn =
-            allBtns.find((el) => {
-              const t = (el.textContent || el.value || '').replace(/\s+/g, '').trim();
-              return t === '発行する' || t === '領収書を発行する' || t === '再発行する';
-            }) ||
-            allBtns.find((el) => {
-              const t = (el.textContent || el.value || '').replace(/\s+/g, '').trim();
-              return /領収書/.test(t) && !/ヘルプ|とは|について|ガイド/.test(t);
+          // 「領収書・請求書」セクション内の「発行する」ボタン・リンクを幅広く探す
+          const allTargets = Array.from(
+            document.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"], a')
+          ).filter((el) => {
+            const style = window.getComputedStyle(el);
+            return style.display !== 'none' && style.visibility !== 'hidden';
+          });
+
+          const isIssueText = (t) =>
+            t === '発行する' ||
+            t === '領収書を発行する' ||
+            t === '再発行する' ||
+            t === '領収書を表示する' ||
+            t === '領収書をダウンロード' ||
+            t === '領収書・請求書を発行する';
+
+          const issueEl =
+            allTargets.find((el) => isIssueText((el.textContent || el.value || '').replace(/\\s+/g, '').trim())) ||
+            allTargets.find((el) => {
+              const t = (el.textContent || el.value || '').replace(/\\s+/g, '').trim();
+              if (!t || /ヘルプ|とは|について|ガイド|faq/i.test(t)) return false;
+              const h = el.tagName === 'A' ? (el.getAttribute('href') || '') : '';
+              if (/help|faq|guide/i.test(h)) return false;
+              return /^領収書/.test(t) || /領収書.*(発行|表示|ダウンロード|確認)/.test(t);
             });
 
-          if (issueBtn) {
-            const container = issueBtn.closest('section, article, form, div') || document;
-            const nameInput =
-              container.querySelector('input[type="text"], input:not([type])') ||
-              issueBtn.parentElement?.querySelector('input');
+          if (issueEl) {
+            // <a>タグで有効なURL遷移リンクの場合はURLを直接返す
+            if (issueEl.tagName === 'A') {
+              const href = issueEl.getAttribute('href') || '';
+              if (href && href !== '#' && !href.startsWith('javascript:')) {
+                return { type: 'url', url: new URL(href, location.href).href };
+              }
+            }
+
+            // 宛名入力欄を近傍のコンテナ（最大4階層上）から探して自動入力
+            let container = issueEl.parentElement;
+            let nameInput = null;
+            for (let depth = 0; depth < 4 && container; depth++) {
+              nameInput = container.querySelector('input[type="text"], input:not([type])');
+              if (nameInput) break;
+              container = container.parentElement;
+            }
             if (nameInput && !nameInput.disabled && !nameInput.readOnly && !nameInput.value.trim()) {
               const fillVal = desiredName || '上様';
               setReactInput(nameInput, fillVal);
             }
-            issueBtn.scrollIntoView({ block: 'center' });
-            const rect = issueBtn.getBoundingClientRect();
+
+            issueEl.scrollIntoView({ block: 'center', behavior: 'instant' });
+            const rect = issueEl.getBoundingClientRect();
             return {
               type: 'ready_to_click',
               x: rect.left + rect.width / 2,
-              y: rect.top + rect.height / 2
+              y: rect.top + rect.height / 2,
+              hasRect: rect.width > 0 && rect.height > 0
             };
           }
 
-          // 2. ボタンがない場合のみ、直接の領収書リンク（a[href]）を探す
-          const links = Array.from(document.querySelectorAll('a[href]'));
-          const receiptLink = links.find((a) => {
-            const t = (a.textContent || '').trim();
-            const h = a.getAttribute('href') || '';
+          // href に receipt / ryoshusho を含むリンクがあれば取得
+          const receiptLink = allTargets.find((el) => {
+            if (el.tagName !== 'A') return false;
+            const t = (el.textContent || '').trim();
+            const h = el.getAttribute('href') || '';
             if (!h || h === '#' || h.startsWith('javascript:')) return false;
             if (/ヘルプ|とは|について|ガイド|faq/i.test(t + h)) return false;
-            return /^領収書/.test(t) || /receipt|ryoshusho/i.test(h);
+            return /receipt|ryoshusho/i.test(h);
           });
           if (receiptLink) {
             return { type: 'url', url: new URL(receiptLink.getAttribute('href'), location.href).href };
@@ -434,12 +464,15 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
     }
 
     if (found && found.type === 'ready_to_click') {
-      await new Promise((r) => setTimeout(r, 250));
+      // 宛名入力によるReactのstate反映とスクロール完了を待機
+      await new Promise((r) => setTimeout(r, 350));
       activeAutoDownloadFilename = item.filename;
 
       let startedDownload = null;
       let newTab = null;
       let interceptedPdfUrl = null;
+      let sameTabNavigatedUrl = null;
+      const initialPageUrl = updatedTab.url || item.url;
 
       const onCreatedTab = (tab) => {
         if (tab.openerTabId === tabId && !newTab) {
@@ -450,6 +483,11 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
         if (downloadItem.url && downloadItem.url.startsWith('data:')) return;
         if (!startedDownload) {
           startedDownload = downloadItem;
+        }
+      };
+      const onUpdatedTab = (updatedId, changeInfo) => {
+        if (updatedId === tabId && changeInfo.url && changeInfo.url !== initialPageUrl) {
+          sameTabNavigatedUrl = changeInfo.url;
         }
       };
       const netListener = (source, method, params) => {
@@ -465,37 +503,82 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
 
       chrome.tabs.onCreated.addListener(onCreatedTab);
       chrome.downloads.onCreated.addListener(onCreatedDownload);
+      chrome.tabs.onUpdated.addListener(onUpdatedTab);
       await chrome.debugger.sendCommand({ tabId }, 'Network.enable').catch(() => {});
       chrome.debugger.onEvent.addListener(netListener);
 
       try {
-        // btn.focus() + btn.click() でクリックを実行（前回のキャプチャURLはリセット）
-        await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+        // 最新のボタン座標を再取得して、DevToolsの実際のマウスイベント（isTrusted: true）でクリックする
+        const prepRes = await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
           expression: `(() => {
             window.__capturedOpenUrl = null;
-            const allBtns = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"]'));
+            const allTargets = Array.from(
+              document.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"], a')
+            ).filter((el) => {
+              const style = window.getComputedStyle(el);
+              return style.display !== 'none' && style.visibility !== 'hidden';
+            });
+            const isIssueText = (t) =>
+              t === '発行する' ||
+              t === '領収書を発行する' ||
+              t === '再発行する' ||
+              t === '領収書を表示する' ||
+              t === '領収書をダウンロード' ||
+              t === '領収書・請求書を発行する';
             const btn =
-              allBtns.find((el) => {
-                const t = (el.textContent || el.value || '').replace(/\\s+/g, '').trim();
-                return t === '発行する' || t === '領収書を発行する' || t === '再発行する';
-              }) ||
-              allBtns.find((el) => /領収書/.test(el.textContent || el.value || ''));
-            if (btn) {
-              btn.focus();
-              btn.click();
-              return true;
-            }
-            return false;
+              allTargets.find((el) => isIssueText((el.textContent || el.value || '').replace(/\\s+/g, '').trim())) ||
+              allTargets.find((el) => /^領収書/.test((el.textContent || el.value || '').replace(/\\s+/g, '').trim()));
+            if (!btn) return null;
+            btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+            const rect = btn.getBoundingClientRect();
+            return {
+              x: rect.left + rect.width / 2,
+              y: rect.top + rect.height / 2,
+              hasRect: rect.width > 0 && rect.height > 0,
+              disabled: Boolean(btn.disabled || btn.getAttribute('aria-disabled') === 'true')
+            };
           })()`,
           returnByValue: true
         });
+        const clickInfo = prepRes && prepRes.result ? prepRes.result.value : null;
 
-        // いずれか1つ（直接ダウンロード・別タブ・PDF通信傍受）が検知された時点で早期に待機終了（最大5秒）
-        for (let waitStep = 0; waitStep < 25; waitStep++) {
-          if (isCancelled || startedDownload || newTab || interceptedPdfUrl) break;
+        if (clickInfo && clickInfo.hasRect && !clickInfo.disabled) {
+          await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
+            type: 'mouseMoved',
+            x: clickInfo.x,
+            y: clickInfo.y
+          });
+          await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
+            type: 'mousePressed',
+            x: clickInfo.x,
+            y: clickInfo.y,
+            button: 'left',
+            clickCount: 1
+          });
+          await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
+            type: 'mouseReleased',
+            x: clickInfo.x,
+            y: clickInfo.y,
+            button: 'left',
+            clickCount: 1
+          });
+        } else {
+          // 座標取得不可時はDOMクリックにフォールバック
+          await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+            expression: `(() => {
+              const allTargets = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"], a'));
+              const btn = allTargets.find((el) => /^(発行する|領収書を発行する|再発行する|領収書を表示する|領収書をダウンロード)$/.test((el.textContent || el.value || '').replace(/\\s+/g, '').trim()));
+              if (btn) { btn.focus(); btn.click(); }
+            })()`
+          });
+        }
+
+        // いずれか1つ（直接ダウンロード・別タブ・PDF通信傍受・同一タブ遷移）が検知された時点で早期に待機終了（最大8秒）
+        for (let waitStep = 0; waitStep < 40; waitStep++) {
+          if (isCancelled || startedDownload || newTab || interceptedPdfUrl || sameTabNavigatedUrl) break;
           await new Promise((r) => setTimeout(r, 200));
         }
-        if (startedDownload || newTab || interceptedPdfUrl) {
+        if (startedDownload || newTab || interceptedPdfUrl || sameTabNavigatedUrl) {
           await new Promise((r) => setTimeout(r, 300));
         }
         activeAutoDownloadFilename = null;
@@ -545,6 +628,20 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
           }
         }
 
+        if (sameTabNavigatedUrl) {
+          const directSaved = await tryDownloadDirectPdf(sameTabNavigatedUrl, item.filename, zipEntries).catch(() => false);
+          if (directSaved) {
+            item.pdfType = '楽天公式PDF';
+            item.url = sameTabNavigatedUrl;
+            return true;
+          }
+          await new Promise((r) => setTimeout(r, 1200));
+          await renderTabAsPdf(tabId, item.filename, zipEntries);
+          item.pdfType = '領収書ページPDF';
+          item.url = sameTabNavigatedUrl;
+          return true;
+        }
+
         // window.open がフックされた場合
         const capturedRes = await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
           expression: 'window.__capturedOpenUrl || null',
@@ -570,24 +667,25 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
           return true;
         }
 
-        await new Promise((r) => setTimeout(r, 1000));
-        await renderTabAsPdf(tabId, item.filename, zipEntries);
-        item.pdfType = '領収書PDF(未遷移)';
-        return true;
+        // 「発行する」ボタンを押しても領収書への遷移・ダウンロードが起きなかった場合は注文詳細を保存せず失敗にする
+        throw new Error('領収書の発行・ダウンロードが開始されませんでした');
       } finally {
         chrome.tabs.onCreated.removeListener(onCreatedTab);
         chrome.downloads.onCreated.removeListener(onCreatedDownload);
+        chrome.tabs.onUpdated.removeListener(onUpdatedTab);
         chrome.debugger.onEvent.removeListener(netListener);
         activeAutoDownloadFilename = null;
       }
     }
 
     activeAutoDownloadFilename = null;
+    // 領収書ボタンが見つからない注文（代引き・非対応等）は注文詳細を誤保存せず失敗扱いにする
+    throw new Error('この注文の領収書発行ボタンが見つかりませんでした');
   }
 
-  // 領収書ボタンが見つからない場合は注文詳細ページをPDF化
+  // 最初から領収書ページURLだった場合のみそのままPDF化
   await renderTabAsPdf(tabId, item.filename, zipEntries);
-  item.pdfType = '注文詳細PDF(ボタンなし)';
+  item.pdfType = '領収書ページPDF';
   return true;
 }
 
