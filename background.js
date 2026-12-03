@@ -394,6 +394,26 @@ async function renderTabAsPdf(tabId, filename, zipEntries = null) {
   await downloadDataUrl(pdfDataUrl, filename);
 }
 
+// URLからハッシュ(#...)を除いた部分を比較用に取得
+function stripUrlHash(url) {
+  return String(url || '').split('#')[0];
+}
+
+// 注文詳細・購入履歴・配送状況・領収書発行入力画面など「領収書本体ではないHTMLページ」か判定
+function isNonReceiptHtmlPage(url, title = '') {
+  const u = String(url || '');
+  const t = String(title || '');
+  if (
+    /\/order-detail\b|\/purchase-history\b|\/delivery\/status\b|\/receiptInput\b|[?&]act=detail\b/i.test(u)
+  ) {
+    return true;
+  }
+  if (/注文詳細|注文・配送状況|購入履歴/.test(t)) {
+    return true;
+  }
+  return false;
+}
+
 // URLまたは表示済みタブからPDFを取得・生成（PDFビューア表示時のprintToPDFエラーを回避）
 async function saveReceiptFromTab(targetTabId, targetUrl, filename, zipEntries = null, debuggerAlreadyAttached = false) {
   if (targetUrl && targetUrl !== 'about:blank') {
@@ -421,12 +441,13 @@ async function saveReceiptFromTab(targetTabId, targetUrl, filename, zipEntries =
 
   try {
     const infoRes = await chrome.debugger.sendCommand({ tabId: targetTabId }, 'Runtime.evaluate', {
-      expression: '({ href: location.href, contentType: document.contentType || "" })',
+      expression: '({ href: location.href, contentType: document.contentType || "", title: document.title || "" })',
       returnByValue: true
     }).catch(() => null);
     const pageInfo = infoRes && infoRes.result ? infoRes.result.value : null;
     const pageHref = (pageInfo && pageInfo.href) || targetUrl || '';
     const docType = ((pageInfo && pageInfo.contentType) || '').toLowerCase();
+    const pageTitle = (pageInfo && pageInfo.title) || '';
 
     // 同一オリジン（Referer/Cookie付き）でPDFとして直接取得できるか試行
     if (pageHref && pageHref !== 'about:blank') {
@@ -443,6 +464,11 @@ async function saveReceiptFromTab(targetTabId, targetUrl, filename, zipEntries =
         return { ok: true, pdfType: '楽天公式PDF', url: targetUrl };
       }
       throw new Error('PDFビューアからのデータ取得に失敗しました');
+    }
+
+    // 注文詳細ページや発行入力画面が誤って領収書としてPDF化されるのを確実に防ぐ
+    if (isNonReceiptHtmlPage(pageHref, pageTitle)) {
+      throw new Error('領収書ではなく注文詳細画面だったため保存をスキップしました');
     }
 
     await renderTabAsPdf(targetTabId, filename, zipEntries);
@@ -588,12 +614,12 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
           });
 
         if (issueEl) {
-          // <a>タグで有効なURL遷移リンクの場合はURLを直接返す（ただし現在ページと同一URLならクリック扱い）
+          // <a>タグで有効なURL遷移リンクの場合はURLを直接返す（ハッシュ(#)のみの違いは別ページ遷移としない）
           if (issueEl.tagName === 'A') {
             const href = issueEl.getAttribute('href') || '';
-            if (href && href !== '#' && !href.startsWith('javascript:')) {
+            if (href && href !== '#' && !href.startsWith('#') && !href.startsWith('javascript:')) {
               const absHref = new URL(href, location.href).href;
-              if (absHref !== location.href) {
+              if (absHref.split('#')[0] !== location.href.split('#')[0]) {
                 return { type: 'url', url: absHref };
               }
             }
@@ -622,14 +648,20 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
           };
         }
 
-        // href に receipt / ryoshusho を含むリンクがあれば取得
+        // パスに receipt / ryoshusho を含むリンクがあれば取得（クエリ文字列の誤爆やページ内アンカーを除外）
         const receiptLink = allTargets.find((el) => {
           if (el.tagName !== 'A') return false;
           const t = (el.textContent || '').trim();
           const h = el.getAttribute('href') || '';
-          if (!h || h === '#' || h.startsWith('javascript:')) return false;
+          if (!h || h === '#' || h.startsWith('#') || h.startsWith('javascript:')) return false;
           if (/ヘルプ|とは|について|ガイド|faq/i.test(t + h)) return false;
-          return /receipt|ryoshusho/i.test(h);
+          try {
+            const u = new URL(h, location.href);
+            if (u.href.split('#')[0] === location.href.split('#')[0]) return false;
+            return /receipt|ryoshusho/i.test(u.pathname);
+          } catch (_) {
+            return false;
+          }
         });
         if (receiptLink) {
           return { type: 'url', url: new URL(receiptLink.getAttribute('href'), location.href).href };
@@ -697,8 +729,17 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
       }
     };
     const onUpdatedTab = (updatedId, changeInfo) => {
-      if (updatedId === tabId && changeInfo.url && changeInfo.url !== initialPageUrl) {
-        sameTabNavigatedUrl = changeInfo.url;
+      if (updatedId === tabId && changeInfo.url && stripUrlHash(changeInfo.url) !== stripUrlHash(initialPageUrl)) {
+        // 同一注文詳細ページ内のクエリ変化だけでは遷移完了と誤認しない
+        try {
+          const prevPath = new URL(initialPageUrl).pathname;
+          const nextPath = new URL(changeInfo.url).pathname;
+          if (nextPath !== prevPath) {
+            sameTabNavigatedUrl = changeInfo.url;
+          }
+        } catch (_) {
+          sameTabNavigatedUrl = changeInfo.url;
+        }
       }
     };
     const netListener = (source, method, params) => {
@@ -896,8 +937,18 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
 
   activeAutoDownloadFilename = null;
 
-  // ボタンが存在しない完成済みの領収書ページ（/receipt や /ryoshusho URL）のみPDFとして保存
-  if (/receipt|ryoshusho/i.test(currentUrl)) {
+  // ボタンが存在しない完成済みの領収書ページ（パスに /receipt や /ryoshusho を含み、注文詳細・入力画面ではないページ）のみPDFとして保存
+  let currentPath = '';
+  try {
+    currentPath = new URL(currentUrl).pathname;
+  } catch (_) {}
+  const finalTitleRes = await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+    expression: 'document.title || ""',
+    returnByValue: true
+  }).catch(() => null);
+  const finalTitle = (finalTitleRes && finalTitleRes.result && finalTitleRes.result.value) || '';
+
+  if (/receipt|ryoshusho/i.test(currentPath) && !isNonReceiptHtmlPage(currentUrl, finalTitle)) {
     await renderTabAsPdf(tabId, item.filename, zipEntries);
     item.pdfType = '領収書ページPDF';
     return true;
