@@ -654,8 +654,8 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
     chrome.debugger.onEvent.addListener(netListener);
 
     try {
-      // 最新のボタン座標を再取得して、DevToolsの実際のマウスイベント（isTrusted: true）でクリックする
-      const prepRes = await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+      // 非アクティブタブでは Input.dispatchMouseEvent が効かない・固定ヘッダーに遮られるため、確実な DOM クリックを実行する
+      await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
         expression: `(() => {
           window.__capturedOpenUrl = null;
           const allTargets = Array.from(
@@ -675,50 +675,14 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
           const btn =
             allTargets.find((el) => isIssueText(getLabel(el))) ||
             allTargets.find((el) => /^領収書/.test(getLabel(el)));
-          if (!btn) return null;
+          if (!btn) return false;
           btn.scrollIntoView({ block: 'center', behavior: 'instant' });
-          const rect = btn.getBoundingClientRect();
-          return {
-            x: rect.left + rect.width / 2,
-            y: rect.top + rect.height / 2,
-            hasRect: rect.width > 0 && rect.height > 0,
-            disabled: Boolean(btn.disabled || btn.getAttribute('aria-disabled') === 'true')
-          };
+          btn.focus();
+          btn.click();
+          return true;
         })()`,
         returnByValue: true
       });
-      const clickInfo = prepRes && prepRes.result ? prepRes.result.value : null;
-
-      if (clickInfo && clickInfo.hasRect && !clickInfo.disabled) {
-        await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
-          type: 'mouseMoved',
-          x: clickInfo.x,
-          y: clickInfo.y
-        });
-        await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
-          type: 'mousePressed',
-          x: clickInfo.x,
-          y: clickInfo.y,
-          button: 'left',
-          clickCount: 1
-        });
-        await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
-          type: 'mouseReleased',
-          x: clickInfo.x,
-          y: clickInfo.y,
-          button: 'left',
-          clickCount: 1
-        });
-      } else {
-        await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
-          expression: `(() => {
-            const allTargets = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], input[type="image"], [role="button"], a'));
-            const getLabel = (el) => (el.textContent || el.value || el.alt || '').replace(/\\s+/g, '').trim();
-            const btn = allTargets.find((el) => /^(発行する|領収書を発行する|再発行する|領収書を表示する|領収書をダウンロード)$/.test(getLabel(el)));
-            if (btn) { btn.focus(); btn.click(); }
-          })()`
-        });
-      }
 
       // いずれか1つ（直接ダウンロード・別タブ・PDF通信傍受・同一タブ遷移）が検知された時点で早期に待機終了（最大8秒）
       for (let waitStep = 0; waitStep < 40; waitStep++) {
