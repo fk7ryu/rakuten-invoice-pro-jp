@@ -540,6 +540,10 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
 
         const setReactInput = (input, val) => {
           input.focus();
+          const tracker = input._valueTracker;
+          if (tracker) {
+            try { tracker.setValue(''); } catch (_) {}
+          }
           const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
           if (setter) setter.call(input, val);
           else input.value = val;
@@ -589,23 +593,31 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
             }
           }
 
-          // 宛名入力欄を近傍のコンテナ（最大4階層上）から探して自動入力
+          // 宛名入力欄を近傍のコンテナ（最大6階層上）から探す
           let container = issueEl.parentElement;
           let nameInput = null;
-          for (let depth = 0; depth < 4 && container; depth++) {
-            nameInput = container.querySelector('input[type="text"], input:not([type])');
+          const inputSelector =
+            'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="image"])';
+          for (let depth = 0; depth < 6 && container; depth++) {
+            nameInput = container.querySelector(inputSelector);
             if (nameInput) break;
             container = container.parentElement;
           }
+          let needsNativeNameInput = false;
+          const fillVal = desiredName || '上様';
           if (nameInput && !nameInput.disabled && !nameInput.readOnly && !nameInput.value.trim()) {
-            const fillVal = desiredName || '上様';
-            setReactInput(nameInput, fillVal);
+            nameInput.setAttribute('data-rkt-name-input', '1');
+            nameInput.scrollIntoView({ block: 'center', behavior: 'instant' });
+            nameInput.focus();
+            needsNativeNameInput = true;
           }
 
           issueEl.scrollIntoView({ block: 'center', behavior: 'instant' });
           const rect = issueEl.getBoundingClientRect();
           return {
             type: 'ready_to_click',
+            needsNativeNameInput,
+            fillVal,
             x: rect.left + rect.width / 2,
             y: rect.top + rect.height / 2,
             hasRect: rect.width > 0 && rect.height > 0
@@ -724,8 +736,58 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
   }
 
   if (found && found.type === 'ready_to_click') {
-    // 宛名入力によるReactのstate反映とスクロール完了を待機
-    await new Promise((r) => setTimeout(r, 350));
+    // 未発行注文（宛名空欄）の場合は CDP Input.insertText と React state 更新を併用して確実に宛名を入力し、ボタン有効化を待つ
+    if (found.needsNativeNameInput && found.fillVal) {
+      await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+        expression: `(() => {
+          const inp = document.querySelector('[data-rkt-name-input="1"]');
+          if (!inp) return;
+          inp.focus();
+          if (inp._valueTracker) {
+            try { inp._valueTracker.setValue(''); } catch (_) {}
+          }
+        })()`
+      }).catch(() => {});
+
+      await chrome.debugger.sendCommand({ tabId }, 'Input.insertText', {
+        text: String(found.fillVal)
+      }).catch(() => {});
+
+      await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+        expression: `(() => {
+          const inp = document.querySelector('[data-rkt-name-input="1"]');
+          if (!inp) return;
+          const val = ${JSON.stringify(found.fillVal)};
+          if (!inp.value.trim()) {
+            if (inp._valueTracker) {
+              try { inp._valueTracker.setValue(''); } catch (_) {}
+            }
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+            if (setter) setter.call(inp, val);
+            else inp.value = val;
+          }
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.dispatchEvent(new Event('change', { bubbles: true }));
+          inp.blur();
+        })()`
+      }).catch(() => {});
+
+      // React側のバリデーション完了（「発行する」ボタンの disabled 解除）を最大2.5秒待機
+      for (let w = 0; w < 10; w++) {
+        const enabledRes = await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+          expression: `(() => {
+            const allTargets = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"], a'));
+            const btn = allTargets.find((el) => /^(発行する|領収書を発行する|領収書発行|再発行する)$/.test((el.textContent || el.value || '').replace(/\\s+/g, '').trim()));
+            return btn ? !(btn.disabled || btn.getAttribute('aria-disabled') === 'true') : true;
+          })()`,
+          returnByValue: true
+        }).catch(() => null);
+        if (enabledRes && enabledRes.result && enabledRes.result.value === true) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    } else {
+      await new Promise((r) => setTimeout(r, 300));
+    }
     activeAutoDownloadFilename = zipEntries ? null : item.filename;
 
     let startedDownload = null;
@@ -773,6 +835,11 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
     };
     const netListener = (source, method, params) => {
       if (source.tabId !== tabId) return;
+      if (method === 'Page.javascriptDialogOpening') {
+        // 初回発行時の window.confirm（「一度発行すると宛名の変更はできません」等）を自動承諾
+        chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+        return;
+      }
       if (method === 'Network.responseReceived') {
         const mime = (params.response?.mimeType || '').toLowerCase();
         const url = params.response?.url || '';
@@ -813,6 +880,7 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
             allTargets.find((el) => isIssueText(getLabel(el))) ||
             allTargets.find((el) => /^領収書/.test(getLabel(el)) && !/ヘルプ|とは|について|ガイド|faq|方法|できない/i.test(getLabel(el)));
           if (!btn) return false;
+          btn.setAttribute('data-rkt-clicked', '1');
           btn.scrollIntoView({ block: 'center', behavior: 'instant' });
           btn.focus();
           btn.click();
@@ -822,8 +890,36 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
       });
 
       // いずれか1つ（直接ダウンロード・別タブ・PDF通信傍受・同一タブ遷移）が検知された時点で早期に待機終了（最大8秒）
+      // 途中で初回発行の確認モーダル（「一度発行すると変更できません」のOK/発行するボタン）が出現した場合は自動クリックする
       for (let waitStep = 0; waitStep < 40; waitStep++) {
         if (isCancelled || startedDownload || newTab || interceptedPdfUrl || sameTabNavigatedUrl) break;
+        if (waitStep === 3 || waitStep === 7 || waitStep === 12) {
+          await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+            expression: `(() => {
+              const modals = Array.from(
+                document.querySelectorAll('[role="dialog"], [aria-modal="true"], [class*="modal" i], [class*="dialog" i], [class*="popup" i]')
+              ).filter((el) => {
+                const st = window.getComputedStyle(el);
+                return st.display !== 'none' && st.visibility !== 'hidden';
+              });
+              for (const modal of modals) {
+                const btns = Array.from(modal.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"], a'));
+                const confirmBtn = btns.find((b) => {
+                  if (b.hasAttribute('data-rkt-clicked')) return false;
+                  const t = (b.textContent || b.value || '').replace(/\\s+/g, '').trim();
+                  return /^(発行する|OK|はい|確定|確定する|発行|同意して発行する)$/i.test(t);
+                });
+                if (confirmBtn) {
+                  confirmBtn.setAttribute('data-rkt-clicked', '1');
+                  confirmBtn.focus();
+                  confirmBtn.click();
+                  return true;
+                }
+              }
+              return false;
+            })()`
+          }).catch(() => {});
+        }
         await new Promise((r) => setTimeout(r, 200));
       }
       if (startedDownload || newTab || interceptedPdfUrl || sameTabNavigatedUrl) {
@@ -1054,6 +1150,13 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
             await chrome.debugger.attach({ tabId: workerTab.id }, '1.3');
             debuggerAttached = true;
             await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.enable');
+            await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.addScriptToEvaluateOnNewDocument', {
+              source: `
+                window.print = function() {};
+                window.confirm = function() { return true; };
+                window.alert = function() {};
+              `
+            });
           } catch (_) {
             await chrome.tabs.remove(workerTab.id).catch(() => {});
             workerTab = null;
@@ -1071,6 +1174,8 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.addScriptToEvaluateOnNewDocument', {
         source: `
           window.print = function() {};
+          window.confirm = function() { return true; };
+          window.alert = function() {};
           window.__capturedOpenUrl = null;
           const __origOpen = window.open;
           window.open = function(url) {
