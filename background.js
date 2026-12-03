@@ -522,24 +522,28 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
           t === '再発行する' ||
           t === '領収書を表示する' ||
           t === '領収書をダウンロード' ||
-          t === '領収書・請求書を発行する';
+          t === '領収書・請求書を発行する' ||
+          ((t.includes('領収書を発行') || t.includes('領収書発行')) && !/ヘルプ|とは|について|ガイド|faq|方法|できない/i.test(t));
 
         const issueEl =
           allTargets.find((el) => isIssueText(getLabel(el))) ||
           allTargets.find((el) => {
             const t = getLabel(el);
-            if (!t || /ヘルプ|とは|について|ガイド|faq/i.test(t)) return false;
+            if (!t || /ヘルプ|とは|について|ガイド|faq|方法|できない/i.test(t)) return false;
             const h = el.tagName === 'A' ? (el.getAttribute('href') || '') : '';
             if (/help|faq|guide/i.test(h)) return false;
             return /^領収書/.test(t) || /領収書.*(発行|表示|ダウンロード|確認)/.test(t);
           });
 
         if (issueEl) {
-          // <a>タグで有効なURL遷移リンクの場合はURLを直接返す（遷移先でさらにボタンがある場合にも対応）
+          // <a>タグで有効なURL遷移リンクの場合はURLを直接返す（ただし現在ページと同一URLならクリック扱い）
           if (issueEl.tagName === 'A') {
             const href = issueEl.getAttribute('href') || '';
             if (href && href !== '#' && !href.startsWith('javascript:')) {
-              return { type: 'url', url: new URL(href, location.href).href };
+              const absHref = new URL(href, location.href).href;
+              if (absHref !== location.href) {
+                return { type: 'url', url: absHref };
+              }
             }
           }
 
@@ -590,17 +594,26 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
   }
 
   if (found && found.type === 'url' && found.url) {
+    // 1. 直接PDFとして取得できるか試行
     const directSaved = await tryDownloadDirectPdf(found.url, item.filename, zipEntries).catch(() => false);
     if (directSaved) {
       item.pdfType = '楽天公式PDF';
       item.url = found.url;
       return true;
     }
-    if (hop < 1) {
-      const receiptLoad = waitForTabComplete(tabId);
-      await chrome.tabs.update(tabId, { url: found.url });
-      await receiptLoad;
-      await new Promise((r) => setTimeout(r, 1000));
+    // 2. 現在のページ（Referer/Cookie付き）のコンテキストからPDFを直接fetchできるか試行
+    const tabFetched = await tryFetchPdfFromTab(tabId, found.url, item.filename, zipEntries).catch(() => false);
+    if (tabFetched) {
+      item.pdfType = '楽天公式PDF';
+      item.url = found.url;
+      return true;
+    }
+    // 3. 必ず遷移先のURLを開いてから（最大2ホップまで）ボタン探索またはPDF保存を行う
+    const receiptLoad = waitForTabComplete(tabId);
+    await chrome.tabs.update(tabId, { url: found.url });
+    await receiptLoad;
+    await new Promise((r) => setTimeout(r, 1000));
+    if (hop < 2) {
       return printTabToPdf(tabId, item, receiptName, zipEntries, hop + 1);
     }
     const res = await saveReceiptFromTab(tabId, found.url, item.filename, zipEntries, true);
@@ -719,6 +732,40 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
           const finishedTab = await waitForTabComplete(newTab.id).catch(() => newTab);
           await new Promise((r) => setTimeout(r, 900));
           const targetUrl = finishedTab.url || newTab.pendingUrl || '';
+          // まず直接PDF取得を試行
+          if (targetUrl && targetUrl !== 'about:blank') {
+            const directSaved = await tryDownloadDirectPdf(targetUrl, item.filename, zipEntries).catch(() => false);
+            if (directSaved) {
+              item.pdfType = '楽天公式PDF';
+              item.url = targetUrl;
+              return true;
+            }
+          }
+          // 別タブが「領収書発行画面(HTML)」の場合は、さらにその中の発行ボタンを探索して押す
+          if (hop < 2) {
+            let newTabAttached = false;
+            try {
+              await chrome.debugger.attach({ tabId: newTab.id }, '1.3');
+              newTabAttached = true;
+              await chrome.debugger.sendCommand({ tabId: newTab.id }, 'Page.enable');
+              const ntInfo = await chrome.debugger.sendCommand({ tabId: newTab.id }, 'Runtime.evaluate', {
+                expression: '({ contentType: document.contentType || "" })',
+                returnByValue: true
+              }).catch(() => null);
+              const ntType = ((ntInfo && ntInfo.result && ntInfo.result.value && ntInfo.result.value.contentType) || '').toLowerCase();
+              if (ntType !== 'application/pdf') {
+                return await printTabToPdf(newTab.id, item, receiptName, zipEntries, hop + 1);
+              }
+              const res = await saveReceiptFromTab(newTab.id, targetUrl, item.filename, zipEntries, true);
+              item.pdfType = res.pdfType;
+              if (res.url || targetUrl) item.url = res.url || targetUrl;
+              return true;
+            } finally {
+              if (newTabAttached) {
+                await chrome.debugger.detach({ tabId: newTab.id }).catch(() => {});
+              }
+            }
+          }
           const res = await saveReceiptFromTab(newTab.id, targetUrl, item.filename, zipEntries, false);
           item.pdfType = res.pdfType;
           if (res.url || targetUrl) item.url = res.url || targetUrl;
