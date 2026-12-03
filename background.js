@@ -852,8 +852,36 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
     const items = license.isPaid ? rawItems : rawItems.slice(0, license.remaining);
     const allowCsv = Boolean(exportCsv && license.isPaid);
 
-    const ensureWorkerTab = async () => {
+    const ensureWorkerTab = async (forceRecreate = false) => {
+      if (forceRecreate && workerTab) {
+        if (debuggerAttached) {
+          await chrome.debugger.detach({ tabId: workerTab.id }).catch(() => {});
+          debuggerAttached = false;
+        }
+        await chrome.tabs.remove(workerTab.id).catch(() => {});
+        workerTab = null;
+      }
+
+      if (workerTab) {
+        const exists = await chrome.tabs.get(workerTab.id).catch(() => null);
+        if (!exists) {
+          workerTab = null;
+          debuggerAttached = false;
+        } else if (!debuggerAttached) {
+          try {
+            await chrome.debugger.attach({ tabId: workerTab.id }, '1.3');
+            debuggerAttached = true;
+            await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.enable');
+          } catch (_) {
+            await chrome.tabs.remove(workerTab.id).catch(() => {});
+            workerTab = null;
+            debuggerAttached = false;
+          }
+        }
+      }
+
       if (workerTab) return;
+
       workerTab = await chrome.tabs.create({ url: 'about:blank', active: false });
       await chrome.debugger.attach({ tabId: workerTab.id }, '1.3');
       debuggerAttached = true;
@@ -870,6 +898,13 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
         `
       });
     };
+
+    const onWorkerDetach = (source) => {
+      if (workerTab && source.tabId === workerTab.id) {
+        debuggerAttached = false;
+      }
+    };
+    chrome.debugger.onDetach.addListener(onWorkerDetach);
 
     let sessionExpiredMsg = null;
 
@@ -902,10 +937,10 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
 
       // 2. HTMLページの場合はタブで開いて Page.printToPDF でPDF生成（最大2回試行）
       if (!saved) {
-        await ensureWorkerTab();
         for (let attempt = 1; attempt <= 2; attempt++) {
           if (isCancelled) break;
           try {
+            await ensureWorkerTab(attempt > 1);
             const ok = await printTabToPdf(workerTab.id, item, receiptName, zipEntries);
             if (ok) {
               saved = true;
@@ -995,6 +1030,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
     console.error('[楽天領収書PDF] 致命的エラー:', err);
     notifyProgress(sourceTabId, 0, rawItems.length, `エラー: ${err.message}`, true);
   } finally {
+    chrome.debugger.onDetach.removeListener(onWorkerDetach);
     if (debuggerAttached && workerTab) {
       try {
         await chrome.debugger.detach({ tabId: workerTab.id });
