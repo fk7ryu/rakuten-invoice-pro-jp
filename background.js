@@ -283,8 +283,38 @@ async function recordDownloadedOrderIds(newIds) {
   });
 }
 
+// 先頭バイトが %PDF- か判定
+function isPdfBytes(bytes) {
+  return (
+    bytes &&
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  );
+}
+
+// バイト配列を保存（zipEntries指定時はZIP格納）
+async function savePdfBytes(bytes, filename, zipEntries = null) {
+  if (zipEntries) {
+    zipEntries.push({
+      name: filename.replace(/^楽天領収書\//, ''),
+      data: bytes
+    });
+    return true;
+  }
+  const base64 = arrayBufferToBase64(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  await downloadDataUrl(`data:application/pdf;base64,${base64}`, filename);
+  return true;
+}
+
 // まずURLが直接PDFを返すか確認し、PDFならそのまま保存（zipEntries指定時はZIP格納）
 async function tryDownloadDirectPdf(url, filename, zipEntries = null) {
+  if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) {
+    return false;
+  }
   const res = await fetch(url, { credentials: 'include' });
   if (isRakutenLoginUrl(res.url)) {
     throw new Error('楽天会員のログインセッションが切れました。再ログインしてください。');
@@ -292,21 +322,53 @@ async function tryDownloadDirectPdf(url, filename, zipEntries = null) {
   if (!res.ok) {
     return false;
   }
-  const contentType = res.headers.get('content-type') || '';
-  if (!contentType.includes('pdf') && !contentType.includes('octet-stream')) {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const buffer = await res.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  if (!isPdfBytes(bytes) && !contentType.includes('pdf') && !contentType.includes('octet-stream')) {
     return false;
   }
-  const buffer = await res.arrayBuffer();
-  if (zipEntries) {
-    zipEntries.push({
-      name: filename.replace(/^楽天領収書\//, ''),
-      data: new Uint8Array(buffer)
-    });
-    return true;
+  if (bytes.length < 100) {
+    return false;
   }
-  const base64 = arrayBufferToBase64(buffer);
-  await downloadDataUrl(`data:application/pdf;base64,${base64}`, filename);
-  return true;
+  return savePdfBytes(bytes, filename, zipEntries);
+}
+
+// 開いているタブのコンテキスト内（Referer/Cookie維持）でPDFをfetchして保存
+async function tryFetchPdfFromTab(targetTabId, fetchUrl, filename, zipEntries = null) {
+  if (!fetchUrl) return false;
+  try {
+    const evalRes = await chrome.debugger.sendCommand({ tabId: targetTabId }, 'Runtime.evaluate', {
+      expression: `(async () => {
+        try {
+          const res = await fetch(${JSON.stringify(fetchUrl)}, { credentials: 'include' });
+          if (!res.ok) return null;
+          const buf = await res.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          if (bytes.length < 100) return null;
+          const isPdf = bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (!isPdf && !ct.includes('pdf')) return null;
+          let binary = '';
+          const chunk = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+          }
+          return btoa(binary);
+        } catch (_) {
+          return null;
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    const base64 = evalRes && evalRes.result ? evalRes.result.value : null;
+    if (!base64) return false;
+    const bytes = base64ToUint8Array(base64);
+    return savePdfBytes(bytes, filename, zipEntries);
+  } catch (_) {
+    return false;
+  }
 }
 
 // タブを指定してPDF生成・保存（zipEntries指定時はZIP格納）
@@ -330,6 +392,66 @@ async function renderTabAsPdf(tabId, filename, zipEntries = null) {
   }
   const pdfDataUrl = `data:application/pdf;base64,${pdfResult.data}`;
   await downloadDataUrl(pdfDataUrl, filename);
+}
+
+// URLまたは表示済みタブからPDFを取得・生成（PDFビューア表示時のprintToPDFエラーを回避）
+async function saveReceiptFromTab(targetTabId, targetUrl, filename, zipEntries = null, debuggerAlreadyAttached = false) {
+  if (targetUrl && targetUrl !== 'about:blank') {
+    const directSaved = await tryDownloadDirectPdf(targetUrl, filename, zipEntries).catch(() => false);
+    if (directSaved) {
+      return { ok: true, pdfType: '楽天公式PDF', url: targetUrl };
+    }
+  }
+
+  let attachedHere = false;
+  if (!debuggerAlreadyAttached) {
+    try {
+      await chrome.debugger.attach({ tabId: targetTabId }, '1.3');
+      attachedHere = true;
+      await chrome.debugger.sendCommand({ tabId: targetTabId }, 'Page.enable');
+    } catch (_) {
+      // PDFビューア等へ遷移してdebuggerアタッチ不可の場合はブラウザのダウンロードAPIを試行
+      if (!zipEntries && targetUrl && /^https?:/i.test(targetUrl)) {
+        await downloadDataUrl(targetUrl, filename);
+        return { ok: true, pdfType: '楽天公式PDF', url: targetUrl };
+      }
+      throw new Error('別タブの領収書PDFを取得できませんでした');
+    }
+  }
+
+  try {
+    const infoRes = await chrome.debugger.sendCommand({ tabId: targetTabId }, 'Runtime.evaluate', {
+      expression: '({ href: location.href, contentType: document.contentType || "" })',
+      returnByValue: true
+    }).catch(() => null);
+    const pageInfo = infoRes && infoRes.result ? infoRes.result.value : null;
+    const pageHref = (pageInfo && pageInfo.href) || targetUrl || '';
+    const docType = ((pageInfo && pageInfo.contentType) || '').toLowerCase();
+
+    // 同一オリジン（Referer/Cookie付き）でPDFとして直接取得できるか試行
+    if (pageHref && pageHref !== 'about:blank') {
+      const tabFetched = await tryFetchPdfFromTab(targetTabId, pageHref, filename, zipEntries);
+      if (tabFetched) {
+        return { ok: true, pdfType: '楽天公式PDF', url: pageHref };
+      }
+    }
+
+    // タブがPDFビューア状態の場合は Page.printToPDF が失敗するため downloads.download を使用
+    if (docType === 'application/pdf' || /\.pdf(\?|$)/i.test(pageHref)) {
+      if (!zipEntries && targetUrl && /^https?:/i.test(targetUrl)) {
+        await downloadDataUrl(targetUrl, filename);
+        return { ok: true, pdfType: '楽天公式PDF', url: targetUrl };
+      }
+      throw new Error('PDFビューアからのデータ取得に失敗しました');
+    }
+
+    await renderTabAsPdf(targetTabId, filename, zipEntries);
+    return { ok: true, pdfType: '領収書ページPDF', url: pageHref || targetUrl };
+  } finally {
+    if (attachedHere) {
+      await chrome.debugger.detach({ tabId: targetTabId }).catch(() => {});
+    }
+  }
 }
 
 // タブを使って注文詳細ページから領収書を探し出しPDFを生成・保存
@@ -457,9 +579,9 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
       await chrome.tabs.update(tabId, { url: found.url });
       await receiptLoad;
       await new Promise((r) => setTimeout(r, 900));
-      await renderTabAsPdf(tabId, item.filename, zipEntries);
-      item.pdfType = '領収書ページPDF';
-      item.url = found.url;
+      const res = await saveReceiptFromTab(tabId, found.url, item.filename, zipEntries, true);
+      item.pdfType = res.pdfType;
+      item.url = res.url || found.url;
       return true;
     }
 
@@ -475,7 +597,7 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
       const initialPageUrl = updatedTab.url || item.url;
 
       const onCreatedTab = (tab) => {
-        if (tab.openerTabId === tabId && !newTab) {
+        if (tab.id !== tabId && (tab.openerTabId === tabId || tab.openerTabId === undefined) && !newTab) {
           newTab = tab;
         }
       };
@@ -608,20 +730,9 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
             const finishedTab = await waitForTabComplete(newTab.id).catch(() => newTab);
             await new Promise((r) => setTimeout(r, 900));
             const targetUrl = finishedTab.url || newTab.pendingUrl || '';
-            if (targetUrl && targetUrl !== 'about:blank') {
-              const directSaved = await tryDownloadDirectPdf(targetUrl, item.filename, zipEntries).catch(() => false);
-              if (directSaved) {
-                item.pdfType = '楽天公式PDF';
-                item.url = targetUrl;
-                return true;
-              }
-            }
-            await chrome.debugger.attach({ tabId: newTab.id }, '1.3');
-            await chrome.debugger.sendCommand({ tabId: newTab.id }, 'Page.enable');
-            await renderTabAsPdf(newTab.id, item.filename, zipEntries);
-            await chrome.debugger.detach({ tabId: newTab.id }).catch(() => {});
-            item.pdfType = '領収書ページPDF';
-            if (targetUrl) item.url = targetUrl;
+            const res = await saveReceiptFromTab(newTab.id, targetUrl, item.filename, zipEntries, false);
+            item.pdfType = res.pdfType;
+            if (res.url || targetUrl) item.url = res.url || targetUrl;
             return true;
           } finally {
             await chrome.tabs.remove(newTab.id).catch(() => {});
@@ -629,16 +740,10 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
         }
 
         if (sameTabNavigatedUrl) {
-          const directSaved = await tryDownloadDirectPdf(sameTabNavigatedUrl, item.filename, zipEntries).catch(() => false);
-          if (directSaved) {
-            item.pdfType = '楽天公式PDF';
-            item.url = sameTabNavigatedUrl;
-            return true;
-          }
           await new Promise((r) => setTimeout(r, 1200));
-          await renderTabAsPdf(tabId, item.filename, zipEntries);
-          item.pdfType = '領収書ページPDF';
-          item.url = sameTabNavigatedUrl;
+          const res = await saveReceiptFromTab(tabId, sameTabNavigatedUrl, item.filename, zipEntries, true);
+          item.pdfType = res.pdfType;
+          item.url = res.url || sameTabNavigatedUrl;
           return true;
         }
 
@@ -661,9 +766,9 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null) {
           await chrome.tabs.update(tabId, { url: absUrl });
           await receiptLoad;
           await new Promise((r) => setTimeout(r, 900));
-          await renderTabAsPdf(tabId, item.filename, zipEntries);
-          item.pdfType = '領収書ページPDF';
-          item.url = absUrl;
+          const res = await saveReceiptFromTab(tabId, absUrl, item.filename, zipEntries, true);
+          item.pdfType = res.pdfType;
+          item.url = res.url || absUrl;
           return true;
         }
 
