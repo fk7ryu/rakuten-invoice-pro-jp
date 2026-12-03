@@ -681,13 +681,15 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
           const isIssueText = (t) =>
             t === '発行する' ||
             t === '領収書を発行する' ||
+            t === '領収書発行' ||
             t === '再発行する' ||
             t === '領収書を表示する' ||
             t === '領収書をダウンロード' ||
-            t === '領収書・請求書を発行する';
+            t === '領収書・請求書を発行する' ||
+            ((t.includes('領収書を発行') || t.includes('領収書発行')) && !/ヘルプ|とは|について|ガイド|faq|方法|できない/i.test(t));
           const btn =
             allTargets.find((el) => isIssueText(getLabel(el))) ||
-            allTargets.find((el) => /^領収書/.test(getLabel(el)));
+            allTargets.find((el) => /^領収書/.test(getLabel(el)) && !/ヘルプ|とは|について|ガイド|faq|方法|できない/i.test(getLabel(el)));
           if (!btn) return false;
           btn.scrollIntoView({ block: 'center', behavior: 'instant' });
           btn.focus();
@@ -776,7 +778,29 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
       }
 
       if (sameTabNavigatedUrl) {
-        await new Promise((r) => setTimeout(r, 1200));
+        const curTab = await chrome.tabs.get(tabId).catch(() => null);
+        if (curTab && curTab.status !== 'complete') {
+          await waitForTabComplete(tabId, 10000).catch(() => null);
+        }
+        await new Promise((r) => setTimeout(r, 900));
+
+        // リスナーの二重登録を防ぐため再帰前に解除
+        chrome.tabs.onCreated.removeListener(onCreatedTab);
+        chrome.downloads.onCreated.removeListener(onCreatedDownload);
+        chrome.tabs.onUpdated.removeListener(onUpdatedTab);
+        chrome.debugger.onEvent.removeListener(netListener);
+
+        if (hop < 3) {
+          const stInfo = await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+            expression: '({ contentType: document.contentType || "" })',
+            returnByValue: true
+          }).catch(() => null);
+          const stType = ((stInfo && stInfo.result && stInfo.result.value && stInfo.result.value.contentType) || '').toLowerCase();
+          if (stType !== 'application/pdf') {
+            return await printTabToPdf(tabId, item, receiptName, zipEntries, hop + 1);
+          }
+        }
+
         const res = await saveReceiptFromTab(tabId, sameTabNavigatedUrl, item.filename, zipEntries, true);
         item.pdfType = res.pdfType;
         item.url = res.url || sameTabNavigatedUrl;
