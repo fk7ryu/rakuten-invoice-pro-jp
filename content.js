@@ -673,14 +673,26 @@
         }
       }
 
-      // 領収書リンクを最優先で探し、なければ注文詳細リンクを使用
+      // 領収書リンクを最優先で探し、なければ注文詳細リンクを使用（ヘルプ・FAQやクエリ内の誤一致を除外）
       const allLinks = Array.from(card.querySelectorAll('a[href]'));
+      const isHelpLink = (a) =>
+        /ヘルプ|とは|について|ガイド|faq/i.test((a.textContent || '') + ' ' + (a.getAttribute('href') || ''));
+
       const receiptLink =
-        allLinks.find((a) => /領収書/.test(a.textContent || '')) ||
-        allLinks.find((a) => /receipt|ryoshusho|invoice/i.test(a.getAttribute('href') || ''));
+        allLinks.find((a) => !isHelpLink(a) && /領収書/.test(a.textContent || '')) ||
+        allLinks.find((a) => {
+          if (isHelpLink(a)) return false;
+          const h = a.getAttribute('href') || '';
+          if (!h || h === '#' || h.startsWith('#') || h.startsWith('javascript:')) return false;
+          try {
+            return /receipt|ryoshusho|invoice/i.test(new URL(h, window.location.origin).pathname);
+          } catch (_) {
+            return false;
+          }
+        });
       const detailLink =
-        allLinks.find((a) => /注文詳細|詳細/.test(a.textContent || '')) ||
-        allLinks.find((a) => /detail|order/i.test(a.getAttribute('href') || ''));
+        allLinks.find((a) => !isHelpLink(a) && /注文詳細|詳細/.test(a.textContent || '')) ||
+        allLinks.find((a) => !isHelpLink(a) && /detail|order/i.test(a.getAttribute('href') || ''));
 
       const targetLink = receiptLink || detailLink;
       if (!targetLink) continue;
