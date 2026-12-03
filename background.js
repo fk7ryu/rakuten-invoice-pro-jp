@@ -488,8 +488,60 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
     return true;
   }
 
-  // URLに関わらず、ページ内の「領収書を発行する / 発行する」ボタンや領収書リンクを探す（最大8秒ポーリング）
+  // 楽天ブックス等の領収書発行フォーム（#receiptInputForm / receiptPrint）がある場合は、
+  // ポップアップブロックを回避して同一オリジンPOSTで公式PDFバイナリを直接取得する
   const safeNameJson = JSON.stringify(receiptName || '');
+  const formPostRes = await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+    expression: `(async () => {
+      const form = document.getElementById('receiptInputForm') || document.querySelector('form[action*="receiptPrint"]');
+      if (!form) return null;
+      const desiredName = ${safeNameJson};
+      const nameInput = form.querySelector('input[type="text"], input:not([type])');
+      if (nameInput && !nameInput.disabled && !nameInput.readOnly) {
+        if (desiredName) {
+          nameInput.value = desiredName;
+        } else if (!nameInput.value.trim()) {
+          nameInput.value = '上様';
+        }
+      }
+      const actionUrl = new URL(form.getAttribute('action') || './receiptPrint', location.href).href;
+      const params = new URLSearchParams(new FormData(form));
+      try {
+        const res = await fetch(actionUrl, {
+          method: (form.getAttribute('method') || 'POST').toUpperCase(),
+          body: params,
+          credentials: 'include'
+        });
+        if (!res.ok) return { ok: false, actionUrl };
+        const buf = await res.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        const isPdf = bytes.length >= 100 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (!isPdf && !ct.includes('pdf')) return { ok: false, actionUrl };
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+        return { ok: true, base64: btoa(binary), actionUrl };
+      } catch (_) {
+        return { ok: false, actionUrl };
+      }
+    })()`,
+    awaitPromise: true,
+    returnByValue: true
+  }).catch(() => null);
+
+  const formPostVal = formPostRes && formPostRes.result ? formPostRes.result.value : null;
+  if (formPostVal && formPostVal.ok && formPostVal.base64) {
+    const bytes = base64ToUint8Array(formPostVal.base64);
+    await savePdfBytes(bytes, item.filename, zipEntries);
+    item.pdfType = '楽天ブックス公式PDF';
+    item.url = formPostVal.actionUrl || currentUrl;
+    return true;
+  }
+
+  // URLに関わらず、ページ内の「領収書を発行する / 発行する」ボタンや領収書リンクを探す（最大8秒ポーリング）
   let found = null;
   for (let poll = 0; poll < 16; poll++) {
     if (isCancelled) return false;
