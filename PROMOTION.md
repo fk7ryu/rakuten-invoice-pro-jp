@@ -1,5 +1,6 @@
 # 楽天版 集客・プロモーション用テンプレート
 
+- **Chrome Web Store URL**: `https://chromewebstore.google.com/detail/jngiplcihhpbmdhkjkhfkcjahlagflan`
 - **公式サイト（LP）URL**: `https://fk7ryu.github.io/rakuten-invoice-pro-jp/`
 - **Amazon版 LP URL**: `https://fk7ryu.github.io/amazon-invoice-pro-jp/`
 
