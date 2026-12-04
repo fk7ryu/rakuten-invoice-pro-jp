@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>楽天領収書一括ダウンローダー | 公式PDF・ZIP・会計ソフトCSV対応</title>
   <link rel="icon" type="image/png" href="./images/icon.png" />
-  <meta name="description" content="楽天市場の購入履歴から公式領収書PDFを一括保存＆自動リネーム。宛名自動入力、ZIP一括保存、freee・マネーフォワード・弥生会計向けCSV出力に対応したChrome拡張機能です。" />
+  <meta name="description" content="楽天市場・楽天ブックスの購入履歴から公式領収書PDFを一括保存＆自動リネーム。宛名自動入力、ZIP一括保存、freee・マネーフォワード・弥生会計向けCSV出力に対応したChrome拡張機能です。" />
   <meta property="og:title" content="楽天領収書一括ダウンローダー | 公式PDF・ZIP・会計ソフトCSV対応" />
   <meta property="og:description" content="楽天市場の購入履歴から宛名自動入力で公式領収書をPDF/ZIP一括保存＆自動リネーム。freee・MF・弥生CSV出力対応。" />
   <meta property="og:type" content="website" />
@@ -274,8 +274,12 @@
         <p>いいえ、一切ありません。すべての処理はお使いのChromeブラウザ内（ローカル環境）のみで完結します。決済とライセンス判定のみExtensionPay（Stripe）を利用します。</p>
       </details>
       <details class="faq-item">
-        <summary>領収書が未発行の注文でも取得できますか？</summary>
-        <p>はい。詳細設定の「領収書の宛名」を設定しておくと、未発行の注文でも自動で宛名を入力して発行・PDF保存を行います。</p>
+        <summary>領収書が未発行の注文や、楽天ブックスの注文でも取得できますか？</summary>
+        <p>はい。詳細設定の「領収書の宛名」を設定しておくと、未発行の注文でも自動で宛名を入力して発行・PDF保存を行います。通常の楽天市場ショップだけでなく、<strong>楽天ブックス</strong>の領収書発行にも対応しています。</p>
+      </details>
+      <details class="faq-item">
+        <summary>領収書が出力される条件・対象外の注文はありますか？</summary>
+        <p>楽天市場の仕様上、<strong>商品の発送が完了しお支払いが確定している注文</strong>（手動で注文詳細を開いた際に「発行する」ボタンが表示されている注文）が対象です。発送前・決済確定前の注文や、代金引換・コンビニ払い・後払い決済（配送会社や店頭の受領証が領収書となるもの）、ふるさと納税・一部非対応ショップは対象外となります。</p>
       </details>
       <details class="faq-item">
         <summary>出力したCSVはExcelや会計ソフトで文字化けしませんか？</summary>

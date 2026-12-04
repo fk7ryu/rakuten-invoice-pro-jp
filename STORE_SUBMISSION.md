@@ -1,58 +1,58 @@
-# Chrome Web Store 公開・審査申請ガイド（楽天版）
+# Chrome Web Store 公開・審査申請ガイド（楽天版 最新版）
 
-## 1. 公開前の必須チェックリスト
-- [ ] [ExtensionPay](https://extensionpay.com/) で楽天版の拡張機能ID（例: `rakuten-invoice-pro-jp`）を作成し、`background.js` 4行目の `EXTPAY_EXTENSION_ID` を本番IDに書き換える（書き換え後にZIPを再作成する）
-- [ ] スクリーンショット（1280×800 または 640×400、JPEG）を1〜2枚撮影してアップロードする
-- [ ] プロモーションタイル（`store_assets/promo_tile_440x280.jpg`）をアップロードする
+- **Chrome Web Store URL**: `https://chromewebstore.google.com/detail/jngiplcihhpbmdhkjkhfkcjahlagflan`
+- **公式サイト（LP）URL**: `https://fk7ryu.github.io/rakuten-invoice-pro-jp/`
+- **プライバシーポリシーURL**: `https://fk7ryu.github.io/rakuten-invoice-pro-jp/privacy.html`
 
 ---
 
-## 2. ストア掲載用テキスト（コピペ用）
+## 1. ストア掲載用テキスト（Chrome Web Store「ストアの掲載情報」コピペ用）
 
-### タイトル
-`楽天領収書一括ダウンローダー - 公式PDF・CSV自動保存`
-
-### 概要（132文字以内）
-`楽天市場の購入履歴から公式領収書PDFを一括保存！宛名自動入力、日付・金額での自動リネーム、期間指定、注文一覧CSV出力に対応し、確定申告や経理作業を効率化します。`
-
-### 詳細説明
+### 詳細説明（SEO・検索キーワード＆出力条件明記版）
 ```text
-確定申告や月次経理、経費精算で毎回楽天市場の購入履歴から注文詳細を開いて領収書を1枚ずつ発行・保存・リネームする作業をワンクリックで自動化します。
+確定申告や月次経理、経費精算で毎回楽天市場の購入履歴から注文詳細を1つずつ開いて領収書を発行・PDF保存・リネームする作業をワンクリックで自動化します。
+通常の楽天市場ショップだけでなく、楽天ブックスの領収書一括取得にも対応しています。
 
 【主な機能】
-■ 楽天公式領収書PDFの一括保存
+■ 楽天公式領収書PDF・適格請求書（インボイス）の一括保存＆ZIP出力
 ・指定したページ数や期間（開始日〜終了日）の注文をスキャンし、チェックした注文だけをまとめてPDF保存します。
-・宛名入力が必要な未発行の注文も、設定した宛名を自動入力して「発行する」を実行します。
+・宛名入力が必要な未発行の注文も、設定した宛名を自動入力して「発行する」を実行します（楽天ブックスの領収書発行にも対応）。
+・「ZIPにまとめて保存」をONにすれば、大量の領収書PDFとCSVを1つのZIPファイルで受け取れます。
 
-■ 会計ソフト向けにファイル名を自動リネーム
-・「20261117_5100円_Rakuten_注文番号.pdf」のように日付・金額・注文番号を含めたファイル名で自動整理されます。
-・{date} {price} {orderId} {title} {year} などの変数やプリセットで自由な命名ルール・月別フォルダ分けが可能です。
+■ 会計ソフト別CSVの同時出力（Proプラン）
+・標準一覧（Excel確認用）に加え、「freee会計」「マネーフォワード クラウド会計」「弥生会計」のインポート形式に合わせたUTF-8（BOM付き）CSVを出力します。Windows / MacのExcelでも文字化けせずそのまま開けます。
 
-■ 取得済み注文のスキップ＆検索フィルタ
+■ ファイル名の自動リネーム＆月別フォルダ分け
+・「20261130_5100円_Rakuten_注文番号.pdf」のように日付・金額・注文番号・商品名を含めたファイル名へ自動整形します。
+・プリセットから1クリックで「年/月別フォルダ分け」や「freee・マネーフォワード向け命名形式」に切り替え可能です。
+
+■ 取得済み注文のスキップ＆検索フィルタ・合計金額表示
 ・一度保存した注文番号を記録し、毎月の経理作業での重複ダウンロードを防ぎます。
-・スキャン結果から商品名・注文番号で絞り込み検索ができます。
+・スキャン結果から商品名・注文番号で絞り込み検索ができ、選択中の件数と合計金額をリアルタイムで確認できます。
 
-■ 注文一覧CSVの同時出力（Proプラン）
-・保存した全注文の「注文日・注文番号・金額・商品名・保存ファイル名」をまとめたUTF-8（BOM付き）CSVファイルを出力します。Excelで文字化けせずそのまま開けます。
+【領収書PDFが出力される条件】
+楽天市場の「購入履歴 ＞ 注文詳細」画面に『発行する（領収書を発行する）』ボタンが表示されている注文が対象です。
+・取得可能：商品の発送が完了し、お支払いが確定している注文（クレジットカード決済など購入履歴からの発行に対応した決済）
+・対象外（楽天市場の仕様により発行ボタンが表示されないもの）：発送前・決済確定前の注文、代金引換・コンビニ払い・後払い決済（受領証が領収書となるもの）、ふるさと納税、一部非対応ショップ
 
 【料金プラン】
-・無料プラン：月10件までPDF一括保存が可能
-・Proプラン：PDF保存無制限 ＋ 注文一覧CSV出力
+・無料プラン：月10件までPDF・ZIP一括保存が可能（毎月自動リセット）
+・Proプラン：PDF・ZIP一括保存が無制限 ＋ 会計ソフト別CSV出力（freee / マネーフォワード / 弥生会計 / 標準一覧）
 
 【プライバシーとセキュリティ】
-・購入履歴や領収書データはすべてお客様のブラウザ内のみで処理され、外部サーバーへ送信・保存されることは一切ありません。
+・購入履歴や領収書データはすべてお使いのChromeブラウザ内（ローカル環境）のみで処理され、外部サーバーへ送信・保存されることは一切ありません。
 ```
 
 ---
 
-## 3. 審査フォーム用回答テンプレート（権限・単一目的）
+## 2. 審査フォーム用回答テンプレート（権限・単一目的）
 
 ### Single purpose description（単一目的の説明）
-> Batch-collects order receipts and invoices from Rakuten (order.my.rakuten.co.jp) purchase history pages, saves them as PDF files with customizable filenames, and optionally exports a summary CSV for bookkeeping.
+> Batch-collects order receipts and invoices from Rakuten (order.my.rakuten.co.jp and books.rakuten.co.jp) purchase history pages, saves them as PDF or ZIP files with customizable filenames, and optionally exports a bookkeeping CSV.
 
 ### Permission justifications（各権限の理由）
 - **`downloads`**
-  - Used to save downloaded/generated receipt PDF files and the summary CSV file directly into the user's Downloads folder with formatted filenames.
+  - Used to save downloaded/generated receipt PDF files, ZIP archives, and summary CSV files directly into the user's Downloads folder with formatted filenames.
 - **`storage`**
   - Used to persist user preferences (recipient name, filename template, date filters), downloaded order IDs to prevent duplicates, and monthly free-tier usage count locally.
 - **`tabs`**
