@@ -605,7 +605,12 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
           }
           let needsNativeNameInput = false;
           const fillVal = desiredName || '上様';
-          if (nameInput && !nameInput.disabled && !nameInput.readOnly && !nameInput.value.trim()) {
+          if (
+            nameInput &&
+            !nameInput.disabled &&
+            !nameInput.readOnly &&
+            (desiredName ? nameInput.value.trim() !== desiredName : !nameInput.value.trim())
+          ) {
             nameInput.setAttribute('data-rkt-name-input', '1');
             nameInput.scrollIntoView({ block: 'center', behavior: 'instant' });
             nameInput.focus();
@@ -743,9 +748,14 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
           const inp = document.querySelector('[data-rkt-name-input="1"]');
           if (!inp) return;
           inp.focus();
+          const prev = inp.value;
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+          if (setter) setter.call(inp, '');
+          else inp.value = '';
           if (inp._valueTracker) {
-            try { inp._valueTracker.setValue(''); } catch (_) {}
+            try { inp._valueTracker.setValue(prev); } catch (_) {}
           }
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
         })()`
       }).catch(() => {});
 
