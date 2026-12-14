@@ -28,6 +28,7 @@ chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
     activeAutoDownloadFilename &&
     downloadItem.url &&
     !downloadItem.url.startsWith('data:') &&
+    !downloadItem.url.startsWith('blob:chrome-extension:') &&
     (downloadItem.url.includes('rakuten.co.jp') || downloadItem.mime === 'application/pdf')
   ) {
     suggest({ filename: activeAutoDownloadFilename, conflictAction: 'uniquify' });
@@ -227,6 +228,9 @@ function waitForTabComplete(tabId, timeoutMs = 20000) {
   });
 }
 
+// Data URL の安全な上限閾値（Base64化後に Chrome の 2MiB Data URL 制限を超えない 1.2MB）
+const SAFE_DATA_URL_MAX_BYTES = 1200 * 1024;
+
 function downloadDataUrl(dataUrl, filename) {
   return new Promise((resolve, reject) => {
     chrome.downloads.download(
@@ -247,8 +251,78 @@ function downloadDataUrl(dataUrl, filename) {
   });
 }
 
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
+// 任意のサイズ（2MB超の大容量結合PDF・ZIP含む）の Uint8Array を安全にファイル保存
+async function downloadBinaryBytes(inputBytes, mimeType, filename) {
+  const bytes = inputBytes instanceof Uint8Array ? inputBytes : new Uint8Array(inputBytes);
+  if (bytes.byteLength <= SAFE_DATA_URL_MAX_BYTES) {
+    const dataUrl = `data:${mimeType};base64,${arrayBufferToBase64(bytes)}`;
+    return downloadDataUrl(dataUrl, filename);
+  }
+
+  // 1.2MB超の大容量データは拡張機能内ヘルパーページの Blob URL 経由で保存（2MB制限回避）
+  const token = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  const channel = new BroadcastChannel('invoice_blob_downloader');
+  let helperTab = null;
+
+  try {
+    return await new Promise((resolve, reject) => {
+      let payloadSent = false;
+      const timer = setTimeout(() => {
+        reject(new Error('大容量ファイルの保存処理がタイムアウトしました'));
+      }, 120000);
+
+      channel.onmessage = (event) => {
+        const msg = event.data;
+        if (!msg || msg.token !== token) return;
+        if (msg.type === 'READY' && !payloadSent) {
+          payloadSent = true;
+          channel.postMessage({
+            type: 'PAYLOAD',
+            token,
+            bytes,
+            mimeType,
+            filename
+          });
+        } else if (msg.type === 'RESULT') {
+          clearTimeout(timer);
+          if (msg.ok) {
+            resolve(msg.downloadId);
+          } else {
+            reject(new Error(msg.error || '大容量ファイルの保存に失敗しました'));
+          }
+        }
+      };
+
+      chrome.tabs
+        .create({
+          url: chrome.runtime.getURL(`downloader.html?token=${encodeURIComponent(token)}`),
+          active: false
+        })
+        .then((tab) => {
+          helperTab = tab;
+        })
+        .catch((err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+    });
+  } finally {
+    try {
+      channel.close();
+    } catch (_) {}
+    if (helperTab && helperTab.id) {
+      await chrome.tabs.remove(helperTab.id).catch(() => {});
+    }
+  }
+}
+
+function arrayBufferToBase64(input) {
+  const bytes =
+    input instanceof Uint8Array
+      ? input
+      : ArrayBuffer.isView(input)
+        ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+        : new Uint8Array(input);
   let binary = '';
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -305,17 +379,17 @@ function isPdfBytes(bytes) {
   );
 }
 
-// バイト配列を保存（zipEntries指定時はZIP格納）
+// バイト配列を保存（zipEntries指定時はメモリ格納）
 async function savePdfBytes(bytes, filename, zipEntries = null) {
   if (zipEntries) {
     zipEntries.push({
       name: filename.replace(/^楽天領収書\//, ''),
+      fullFilename: filename,
       data: bytes
     });
     return true;
   }
-  const base64 = arrayBufferToBase64(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-  await downloadDataUrl(`data:application/pdf;base64,${base64}`, filename);
+  await downloadBinaryBytes(bytes, 'application/pdf', filename);
   return true;
 }
 
@@ -392,15 +466,16 @@ async function renderTabAsPdf(tabId, filename, zipEntries = null) {
     marginLeft: 0.4,
     marginRight: 0.4
   });
+  const bytes = base64ToUint8Array(pdfResult.data);
   if (zipEntries) {
     zipEntries.push({
       name: filename.replace(/^楽天領収書\//, ''),
-      data: base64ToUint8Array(pdfResult.data)
+      fullFilename: filename,
+      data: bytes
     });
     return;
   }
-  const pdfDataUrl = `data:application/pdf;base64,${pdfResult.data}`;
-  await downloadDataUrl(pdfDataUrl, filename);
+  await downloadBinaryBytes(bytes, 'application/pdf', filename);
 }
 
 // URLからハッシュ(#...)を除いた部分を比較用に取得
@@ -808,12 +883,19 @@ async function printTabToPdf(tabId, item, receiptName, zipEntries = null, hop = 
     const initialPageUrl = currentUrl;
 
     const onCreatedTab = (tab) => {
+      const u = tab.pendingUrl || tab.url || '';
+      if (u.startsWith('chrome-extension://')) return;
       if (tab.id !== tabId && (tab.openerTabId === tabId || tab.openerTabId === undefined) && !newTab) {
         newTab = tab;
       }
     };
     const onCreatedDownload = (downloadItem) => {
-      if (downloadItem.url && downloadItem.url.startsWith('data:')) return;
+      if (
+        downloadItem.url &&
+        (downloadItem.url.startsWith('data:') || downloadItem.url.startsWith('blob:chrome-extension:'))
+      ) {
+        return;
+      }
       if (!startedDownload) {
         startedDownload = downloadItem;
         if (zipEntries) {
@@ -1278,14 +1360,31 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
     }
 
     // 結合PDF / ZIP出力 / CSV出力を先に完了させてから無料枠・取得済み履歴を記録する
+    let mergedSummaryText = '';
     if (mergePdfOutput && zipEntries && zipEntries.length > 0) {
       notifyProgress(sourceTabId, items.length, items.length, 'PDFを1つのファイルに結合中...');
-      const mergedBytes = await mergePdfBuffers(zipEntries);
-      const mergedDataUrl = `data:application/pdf;base64,${arrayBufferToBase64(mergedBytes.buffer)}`;
-      await downloadDataUrl(mergedDataUrl, `楽天領収書/${today}_楽天領収書まとめ.pdf`);
+      const { mergedBytes, mergedCount, unmergedEntries } = await mergePdfBuffers(zipEntries);
+      if (mergedBytes) {
+        await downloadBinaryBytes(mergedBytes, 'application/pdf', `楽天領収書/${today}_楽天領収書まとめ.pdf`);
+      }
+      // 編集保護付き等で結合できなかったPDFは欠落防止のため個別PDFとしてフォールバック保存
+      for (const unmerged of unmergedEntries) {
+        const fallbackName = unmerged.fullFilename || `楽天領収書/${unmerged.name}`;
+        await downloadBinaryBytes(unmerged.data, 'application/pdf', fallbackName);
+      }
+      if (unmergedEntries.length === 0) {
+        mergedSummaryText = `完了: ${mergedCount}件を1つのPDFに結合しました`;
+      } else if (mergedCount > 0) {
+        mergedSummaryText = `完了: ${mergedCount}件を結合PDF、${unmergedEntries.length}件(保護付きPDF)を個別保存しました`;
+      } else {
+        mergedSummaryText = `完了: 保護付きPDFのため${unmergedEntries.length}件を個別PDFで保存しました`;
+      }
       if (csvInfo) {
-        const csvDataUrl = `data:text/csv;charset=utf-8;base64,${encodeUtf8BomBase64(csvInfo.csvText)}`;
-        await downloadDataUrl(csvDataUrl, `楽天領収書/${today}_楽天領収書_${csvInfo.fileSuffix}.csv`);
+        await downloadBinaryBytes(
+          encodeUtf8BomBytes(csvInfo.csvText),
+          'text/csv;charset=utf-8',
+          `楽天領収書/${today}_楽天領収書_${csvInfo.fileSuffix}.csv`
+        );
       }
     } else if (zipOutput && zipEntries && zipEntries.length > 0) {
       if (csvInfo) {
@@ -1295,11 +1394,13 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
         });
       }
       const zipBytes = buildZipArchive(zipEntries);
-      const zipDataUrl = `data:application/zip;base64,${arrayBufferToBase64(zipBytes.buffer)}`;
-      await downloadDataUrl(zipDataUrl, `楽天領収書/${today}_楽天領収書まとめ.zip`);
+      await downloadBinaryBytes(zipBytes, 'application/zip', `楽天領収書/${today}_楽天領収書まとめ.zip`);
     } else if (csvInfo) {
-      const csvDataUrl = `data:text/csv;charset=utf-8;base64,${encodeUtf8BomBase64(csvInfo.csvText)}`;
-      await downloadDataUrl(csvDataUrl, `楽天領収書/${today}_楽天領収書_${csvInfo.fileSuffix}.csv`);
+      await downloadBinaryBytes(
+        encodeUtf8BomBytes(csvInfo.csvText),
+        'text/csv;charset=utf-8',
+        `楽天領収書/${today}_楽天領収書_${csvInfo.fileSuffix}.csv`
+      );
     }
 
     if (!license.isPaid && successCount > 0) {
@@ -1315,8 +1416,8 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
         ? `中止しました (${successCount}/${items.length}件 保存済み)`
         : failedItems.length > 0
           ? `完了: ${successCount}/${items.length}件保存（失敗: ${failedItems.length}件）`
-          : mergePdfOutput && zipEntries && zipEntries.length > 0
-            ? `完了: ${successCount}件を1つのPDFに結合しました`
+          : mergePdfOutput && mergedSummaryText
+            ? mergedSummaryText
             : zipOutput && zipEntries && zipEntries.length > 0
               ? `完了: ${successCount}件の保存が完了しました（ZIP出力あり）`
               : `完了: ${successCount}/${items.length}件のPDFを保存しました`;
