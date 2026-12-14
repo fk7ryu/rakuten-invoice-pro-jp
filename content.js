@@ -11,6 +11,7 @@
     dateTo: '',
     filenameTemplate: '{date}_{price}_Rakuten_{orderId}',
     receiptName: '',
+    outputMode: 'individual',
     zipOutput: false,
     skipDownloaded: false,
     exportCsv: true,
@@ -406,10 +407,12 @@
             <label style="display:block; margin-bottom:3px; color:#444; font-size:11px;">ファイル名形式（{date} {dateIso} {price} {orderId} {title} {year}）</label>
             <input type="text" id="rkt-filename-tpl" style="width:100%; padding:4px 6px; border:1px solid #ccc; border-radius:4px; font-size:11.5px; margin-bottom:8px;" />
 
-            <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; font-size:11.5px; cursor:pointer;">
-              <input type="checkbox" id="rkt-zip-output" />
-              <span>PDF・CSVを1つのZIPにまとめて保存</span>
-            </label>
+            <label style="display:block; margin-bottom:3px; color:#444; font-size:11px;">保存形式</label>
+            <select id="rkt-output-mode" style="width:100%; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:11.5px; margin-bottom:6px;">
+              <option value="individual">個別PDFで保存（標準）</option>
+              <option value="merged_pdf">1つのPDFファイルに結合して保存</option>
+              <option value="zip">1つのZIPファイルにまとめて保存</option>
+            </select>
 
             <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; font-size:11.5px; cursor:pointer;">
               <input type="checkbox" id="rkt-skip-downloaded" />
@@ -493,7 +496,8 @@
     document.getElementById('rkt-date-to').value = settings.dateTo;
     document.getElementById('rkt-receipt-name').value = settings.receiptName || '';
     document.getElementById('rkt-filename-tpl').value = settings.filenameTemplate;
-    document.getElementById('rkt-zip-output').checked = Boolean(settings.zipOutput);
+    const resolvedOutputMode = settings.outputMode || (settings.zipOutput ? 'zip' : 'individual');
+    document.getElementById('rkt-output-mode').value = resolvedOutputMode;
     document.getElementById('rkt-skip-downloaded').checked = settings.skipDownloaded;
     document.getElementById('rkt-export-csv').checked = settings.exportCsv;
     document.getElementById('rkt-csv-format').value = settings.csvFormat || 'standard';
@@ -512,7 +516,8 @@
         dateTo: document.getElementById('rkt-date-to').value,
         receiptName: document.getElementById('rkt-receipt-name').value.trim(),
         filenameTemplate: tplEl.value.trim() || DEFAULT_SETTINGS.filenameTemplate,
-        zipOutput: document.getElementById('rkt-zip-output').checked,
+        outputMode: document.getElementById('rkt-output-mode').value,
+        zipOutput: document.getElementById('rkt-output-mode').value === 'zip',
         skipDownloaded: document.getElementById('rkt-skip-downloaded').checked,
         exportCsv: document.getElementById('rkt-export-csv').checked,
         csvFormat: document.getElementById('rkt-csv-format').value
@@ -537,7 +542,7 @@
       'rkt-date-to',
       'rkt-receipt-name',
       'rkt-filename-tpl',
-      'rkt-zip-output',
+      'rkt-output-mode',
       'rkt-skip-downloaded',
       'rkt-export-csv',
       'rkt-csv-format'
@@ -967,12 +972,14 @@
 
     const exportCsv = license.isPaid && document.getElementById('rkt-export-csv').checked;
     const csvFormat = document.getElementById('rkt-csv-format').value || 'standard';
-    const zipOutput = document.getElementById('rkt-zip-output').checked;
+    const outputMode = document.getElementById('rkt-output-mode').value || 'individual';
+    const zipOutput = outputMode === 'zip';
+    const mergePdfOutput = outputMode === 'merged_pdf';
     const receiptName = document.getElementById('rkt-receipt-name').value.trim();
     try {
       chrome.runtime.sendMessage({
         action: 'START_DOWNLOAD',
-        payload: { items: targetItems, exportCsv, receiptName, csvFormat, zipOutput }
+        payload: { items: targetItems, exportCsv, receiptName, csvFormat, zipOutput, mergePdfOutput, outputMode }
       });
     } catch (_) {
       setRunningState(false);

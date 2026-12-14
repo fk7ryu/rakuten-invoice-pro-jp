@@ -1,4 +1,4 @@
-importScripts('ExtPay.js', 'zip_builder.js', 'csv_formatter.js');
+importScripts('ExtPay.js', 'zip_builder.js', 'csv_formatter.js', 'pdf-lib.min.js', 'pdf_merger.js');
 
 // ExtensionPayで発行した楽天版の拡張機能ID（スラッグ）を設定してください
 const EXTPAY_EXTENSION_ID = 'rakuten-invoice-pro-jp';
@@ -170,11 +170,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === 'START_DOWNLOAD') {
     if (isRunning) return;
     const sourceTabId = sender.tab ? sender.tab.id : null;
-    const { items, exportCsv, receiptName, csvFormat, zipOutput } = message.payload;
+    const { items, exportCsv, receiptName, csvFormat, zipOutput, mergePdfOutput } = message.payload;
     processPdfQueue(items, exportCsv, sourceTabId, {
       receiptName: receiptName || '',
       csvFormat: csvFormat || 'standard',
-      zipOutput: Boolean(zipOutput)
+      zipOutput: Boolean(zipOutput),
+      mergePdfOutput: Boolean(mergePdfOutput)
     });
   } else if (message.action === 'CANCEL_DOWNLOAD') {
     isCancelled = true;
@@ -1104,6 +1105,8 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
   const receiptName = options.receiptName || '';
   const csvFormat = options.csvFormat || 'standard';
   const zipOutput = Boolean(options.zipOutput);
+  const mergePdfOutput = Boolean(options.mergePdfOutput);
+  const collectInMemory = zipOutput || mergePdfOutput;
 
   isRunning = true;
   isCancelled = false;
@@ -1113,7 +1116,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
   let successCount = 0;
   const completedItems = [];
   const failedItems = [];
-  const zipEntries = zipOutput ? [] : null;
+  const zipEntries = collectInMemory ? [] : null;
 
   // finally ブロックから確実に参照・解除できるよう関数直下のスコープで定義する
   const onWorkerDetach = (source) => {
@@ -1274,8 +1277,17 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       csvInfo = buildFormattedCsv(completedItems, csvFormat, '楽天市場');
     }
 
-    // ZIP出力（またはCSV単体出力）を先に完了させてから無料枠・取得済み履歴を記録する
-    if (zipOutput && zipEntries && zipEntries.length > 0) {
+    // 結合PDF / ZIP出力 / CSV出力を先に完了させてから無料枠・取得済み履歴を記録する
+    if (mergePdfOutput && zipEntries && zipEntries.length > 0) {
+      notifyProgress(sourceTabId, items.length, items.length, 'PDFを1つのファイルに結合中...');
+      const mergedBytes = await mergePdfBuffers(zipEntries);
+      const mergedDataUrl = `data:application/pdf;base64,${arrayBufferToBase64(mergedBytes.buffer)}`;
+      await downloadDataUrl(mergedDataUrl, `楽天領収書/${today}_楽天領収書まとめ.pdf`);
+      if (csvInfo) {
+        const csvDataUrl = `data:text/csv;charset=utf-8;base64,${encodeUtf8BomBase64(csvInfo.csvText)}`;
+        await downloadDataUrl(csvDataUrl, `楽天領収書/${today}_楽天領収書_${csvInfo.fileSuffix}.csv`);
+      }
+    } else if (zipOutput && zipEntries && zipEntries.length > 0) {
       if (csvInfo) {
         zipEntries.push({
           name: `${today}_楽天領収書_${csvInfo.fileSuffix}.csv`,
@@ -1303,9 +1315,11 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
         ? `中止しました (${successCount}/${items.length}件 保存済み)`
         : failedItems.length > 0
           ? `完了: ${successCount}/${items.length}件保存（失敗: ${failedItems.length}件）`
-          : zipOutput && zipEntries && zipEntries.length > 0
-            ? `完了: ${successCount}件の保存が完了しました（ZIP出力あり）`
-            : `完了: ${successCount}/${items.length}件のPDFを保存しました`;
+          : mergePdfOutput && zipEntries && zipEntries.length > 0
+            ? `完了: ${successCount}件を1つのPDFに結合しました`
+            : zipOutput && zipEntries && zipEntries.length > 0
+              ? `完了: ${successCount}件の保存が完了しました（ZIP出力あり）`
+              : `完了: ${successCount}/${items.length}件のPDFを保存しました`;
 
     notifyProgress(sourceTabId, items.length, items.length, finalMsg, true, {
       historyCount,
