@@ -111,8 +111,13 @@
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(['rktSettings', 'downloadedOrderIds', 'panelPos'], (res) => {
+          const rawSaved = (res && res.rktSettings) || {};
+          const mergedSettings = { ...DEFAULT_SETTINGS, ...rawSaved };
+          if (!rawSaved.outputMode && rawSaved.zipOutput) {
+            mergedSettings.outputMode = 'zip';
+          }
           resolve({
-            settings: { ...DEFAULT_SETTINGS, ...((res && res.rktSettings) || {}) },
+            settings: mergedSettings,
             downloadedOrderIds: res && Array.isArray(res.downloadedOrderIds) ? res.downloadedOrderIds : [],
             panelPos: (res && res.panelPos) || null
           });
