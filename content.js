@@ -12,6 +12,7 @@
     filenameTemplate: '{date}_{price}_Rakuten_{orderId}',
     receiptName: '',
     outputMode: 'individual',
+    includeSummaryCover: true,
     zipOutput: false,
     skipDownloaded: false,
     exportCsv: true,
@@ -419,6 +420,11 @@
               <option value="zip">1つのZIPファイルにまとめて保存</option>
             </select>
 
+            <label id="rkt-summary-cover-wrap" style="display:none; align-items:center; gap:6px; margin:0 0 6px 4px; font-size:11px; cursor:pointer; color:#334155;">
+              <input type="checkbox" id="rkt-summary-cover" />
+              <span>1ページ目に表紙・合計サマリー表を追加</span>
+            </label>
+
             <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; font-size:11.5px; cursor:pointer;">
               <input type="checkbox" id="rkt-skip-downloaded" />
               <span>取得済みの注文をスキップ (<span id="rkt-history-count">${downloadedOrderIds.length}</span>件)</span>
@@ -503,6 +509,12 @@
     document.getElementById('rkt-filename-tpl').value = settings.filenameTemplate;
     const resolvedOutputMode = settings.outputMode || (settings.zipOutput ? 'zip' : 'individual');
     document.getElementById('rkt-output-mode').value = resolvedOutputMode;
+    document.getElementById('rkt-summary-cover').checked = settings.includeSummaryCover !== false;
+    const toggleSummaryCoverOption = () => {
+      const wrap = document.getElementById('rkt-summary-cover-wrap');
+      if (wrap) wrap.style.display = document.getElementById('rkt-output-mode').value === 'merged_pdf' ? 'flex' : 'none';
+    };
+    toggleSummaryCoverOption();
     document.getElementById('rkt-skip-downloaded').checked = settings.skipDownloaded;
     document.getElementById('rkt-export-csv').checked = settings.exportCsv;
     document.getElementById('rkt-csv-format').value = settings.csvFormat || 'standard';
@@ -522,6 +534,7 @@
         receiptName: document.getElementById('rkt-receipt-name').value.trim(),
         filenameTemplate: tplEl.value.trim() || DEFAULT_SETTINGS.filenameTemplate,
         outputMode: document.getElementById('rkt-output-mode').value,
+        includeSummaryCover: document.getElementById('rkt-summary-cover').checked,
         zipOutput: document.getElementById('rkt-output-mode').value === 'zip',
         skipDownloaded: document.getElementById('rkt-skip-downloaded').checked,
         exportCsv: document.getElementById('rkt-export-csv').checked,
@@ -541,6 +554,8 @@
       presetEl.value = matched ? tplEl.value.trim() : 'custom';
     });
 
+    document.getElementById('rkt-output-mode').addEventListener('change', toggleSummaryCoverOption);
+
     [
       'rkt-fetch-depth',
       'rkt-date-from',
@@ -548,6 +563,7 @@
       'rkt-receipt-name',
       'rkt-filename-tpl',
       'rkt-output-mode',
+      'rkt-summary-cover',
       'rkt-skip-downloaded',
       'rkt-export-csv',
       'rkt-csv-format'
@@ -980,11 +996,12 @@
     const outputMode = document.getElementById('rkt-output-mode').value || 'individual';
     const zipOutput = outputMode === 'zip';
     const mergePdfOutput = outputMode === 'merged_pdf';
+    const includeSummaryCover = document.getElementById('rkt-summary-cover').checked;
     const receiptName = document.getElementById('rkt-receipt-name').value.trim();
     try {
       chrome.runtime.sendMessage({
         action: 'START_DOWNLOAD',
-        payload: { items: targetItems, exportCsv, receiptName, csvFormat, zipOutput, mergePdfOutput, outputMode }
+        payload: { items: targetItems, exportCsv, receiptName, csvFormat, zipOutput, mergePdfOutput, includeSummaryCover, outputMode }
       });
     } catch (_) {
       setRunningState(false);

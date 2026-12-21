@@ -1,4 +1,4 @@
-importScripts('ExtPay.js', 'zip_builder.js', 'csv_formatter.js', 'pdf-lib.min.js', 'pdf_merger.js');
+importScripts('ExtPay.js', 'zip_builder.js', 'csv_formatter.js', 'pdf-lib.min.js', 'pdf_merger.js', 'summary_page.js');
 
 // ExtensionPayで発行した楽天版の拡張機能ID（スラッグ）を設定してください
 const EXTPAY_EXTENSION_ID = 'rakuten-invoice-pro-jp';
@@ -171,12 +171,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === 'START_DOWNLOAD') {
     if (isRunning) return;
     const sourceTabId = sender.tab ? sender.tab.id : null;
-    const { items, exportCsv, receiptName, csvFormat, zipOutput, mergePdfOutput } = message.payload;
+    const { items, exportCsv, receiptName, csvFormat, zipOutput, mergePdfOutput, includeSummaryCover } = message.payload;
     processPdfQueue(items, exportCsv, sourceTabId, {
       receiptName: receiptName || '',
       csvFormat: csvFormat || 'standard',
       zipOutput: Boolean(zipOutput),
-      mergePdfOutput: Boolean(mergePdfOutput)
+      mergePdfOutput: Boolean(mergePdfOutput),
+      includeSummaryCover: includeSummaryCover !== false
     });
   } else if (message.action === 'CANCEL_DOWNLOAD') {
     isCancelled = true;
@@ -380,9 +381,10 @@ function isPdfBytes(bytes) {
 }
 
 // バイト配列を保存（zipEntries指定時はメモリ格納）
-async function savePdfBytes(bytes, filename, zipEntries = null) {
+async function savePdfBytes(bytes, filename, zipEntries = null, orderId = '') {
   if (zipEntries) {
     zipEntries.push({
+      orderId,
       name: filename.replace(/^楽天領収書\//, ''),
       fullFilename: filename,
       data: bytes
@@ -1188,6 +1190,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
   const csvFormat = options.csvFormat || 'standard';
   const zipOutput = Boolean(options.zipOutput);
   const mergePdfOutput = Boolean(options.mergePdfOutput);
+  const includeSummaryCover = options.includeSummaryCover !== false;
   const collectInMemory = zipOutput || mergePdfOutput;
 
   isRunning = true;
@@ -1300,6 +1303,7 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       let saved = false;
 
       // 1. 領収書URLが直接PDFを返すか試行
+      const entriesLenBefore = zipEntries ? zipEntries.length : 0;
       try {
         const directSaved = await tryDownloadDirectPdf(item.sourceUrl, item.filename, zipEntries);
         if (directSaved) {
@@ -1340,6 +1344,11 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
       }
 
       if (saved) {
+        if (zipEntries) {
+          for (let ei = entriesLenBefore; ei < zipEntries.length; ei++) {
+            if (!zipEntries[ei].orderId) zipEntries[ei].orderId = item.orderId;
+          }
+        }
         successCount++;
         completedItems.push(item);
       } else if (!isCancelled) {
@@ -1363,9 +1372,60 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
     let mergedSummaryText = '';
     if (mergePdfOutput && zipEntries && zipEntries.length > 0) {
       notifyProgress(sourceTabId, items.length, items.length, 'PDFを1つのファイルに結合中...');
-      const { mergedBytes, mergedCount, unmergedEntries } = await mergePdfBuffers(zipEntries);
-      if (mergedBytes) {
-        await downloadBinaryBytes(mergedBytes, 'application/pdf', `楽天領収書/${today}_楽天領収書まとめ.pdf`);
+      const { mergedBytes: rawMergedBytes, mergedCount, unmergedEntries } = await mergePdfBuffers(zipEntries);
+      let finalMergedBytes = rawMergedBytes;
+
+      // オプションON時は1ページ目に「表紙・合計サマリー表」を自動追加
+      if (includeSummaryCover && rawMergedBytes && completedItems.length > 0) {
+        try {
+          notifyProgress(sourceTabId, items.length, items.length, '表紙・合計サマリーページを作成中...');
+          await ensureWorkerTab(false);
+          const unmergedOrderIds = unmergedEntries.map((u) => u.orderId).filter(Boolean);
+          const coverHtml = buildSummaryCoverHtml({
+            items: completedItems,
+            vendorName: '楽天市場',
+            toolName: '楽天領収書一括ダウンローダー',
+            accentColor: '#BF0000',
+            todayStr: today,
+            receiptName,
+            unmergedOrderIds
+          });
+          const frameTree = await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.getFrameTree');
+          const frameId = frameTree && frameTree.frameTree && frameTree.frameTree.frame ? frameTree.frameTree.frame.id : null;
+          if (frameId) {
+            await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.setDocumentContent', {
+              frameId,
+              html: coverHtml
+            });
+            await new Promise((r) => setTimeout(r, 150));
+            const coverPdfRes = await chrome.debugger.sendCommand({ tabId: workerTab.id }, 'Page.printToPDF', {
+              printBackground: true,
+              preferCSSPageSize: true,
+              paperWidth: 8.27,
+              paperHeight: 11.69,
+              marginTop: 0,
+              marginBottom: 0,
+              marginLeft: 0,
+              marginRight: 0
+            });
+            if (coverPdfRes && coverPdfRes.data) {
+              const coverBytes = base64ToUint8Array(coverPdfRes.data);
+              const withCover = await mergePdfBuffers([
+                { name: '00_表紙サマリー.pdf', data: coverBytes },
+                { name: '01_領収書本体.pdf', data: rawMergedBytes }
+              ]);
+              if (withCover.mergedBytes) {
+                finalMergedBytes = withCover.mergedBytes;
+              }
+            }
+          }
+        } catch (coverErr) {
+          console.warn('[表紙サマリー生成スキップ]:', coverErr);
+        }
+      }
+
+      if (finalMergedBytes) {
+        await downloadBinaryBytes(finalMergedBytes, 'application/pdf', `楽天領収書/${today}_楽天領収書まとめ.pdf`);
       }
       // 編集保護付き等で結合できなかったPDFは欠落防止のため個別PDFとしてフォールバック保存
       for (const unmerged of unmergedEntries) {

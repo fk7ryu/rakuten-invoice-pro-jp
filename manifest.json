@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "楽天領収書一括ダウンローダー",
-  "version": "1.2.0",
-  "description": "楽天市場の購入履歴から公式領収書を宛名自動入力で個別PDF・結合PDF・ZIP一括保存＆会計ソフト別CSV(freee/MF/弥生)出力します",
+  "version": "1.3.0",
+  "description": "楽天市場の購入履歴から公式領収書を個別PDF・表紙付き結合PDF・ZIP保存＆会計ソフトCSV出力します",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
