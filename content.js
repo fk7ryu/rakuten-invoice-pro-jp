@@ -136,11 +136,20 @@
     } catch (_) { }
   }
 
+  const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
   function sanitizeFilePart(str) {
-    return String(str || '')
-      .replace(/[\\/:*?"<>|\r\n\t]/g, '_')
+    let cleaned = String(str || '')
+      .replace(/[\\/:*?"<>|\u0000-\u001f\r\n\t]/g, '_')
       .replace(/\s+/g, ' ')
-      .trim();
+      .trim()
+      .replace(/[. ]+$/g, '')
+      .replace(/^\.+/, '');
+    if (!cleaned) return '';
+    if (WINDOWS_RESERVED_RE.test(cleaned)) {
+      cleaned = `_${cleaned}`;
+    }
+    return cleaned;
   }
 
   function buildFilename(template, item) {
@@ -159,16 +168,29 @@
       .replace(/\{orderId\}/g, item.orderId)
       .replace(/\{title\}/g, safeTitle.slice(0, 40));
 
-    name = name
+    const segments = name
       .split('/')
-      .map((seg) => sanitizeFilePart(seg))
-      .filter(Boolean)
-      .join('/');
+      .map((seg) => sanitizeFilePart(seg).slice(0, 80))
+      .filter(Boolean);
 
-    if (!name.toLowerCase().endsWith('.pdf')) {
-      name += '.pdf';
+    if (segments.length === 0) {
+      segments.push(`${item.date}_${item.orderId}`);
     }
-    return `楽天領収書/${name}`;
+
+    let last = segments[segments.length - 1];
+    if (last.toLowerCase().endsWith('.pdf')) {
+      last = last.slice(0, -4);
+    }
+    last = sanitizeFilePart(last) || `${item.date}_${item.orderId}`;
+
+    // Windows 260文字パス制限に余裕を持って収めるため、全体パス長を安全圏(180文字)に丸める
+    const rootPrefix = '楽天領収書/';
+    const dirPart = segments.length > 1 ? `${segments.slice(0, -1).join('/')}/` : '';
+    const maxBaseLen = Math.max(16, 180 - rootPrefix.length - dirPart.length - 4);
+    if (last.length > maxBaseLen) {
+      last = sanitizeFilePart(last.slice(0, maxBaseLen)) || item.orderId || 'receipt';
+    }
+    return `${rootPrefix}${dirPart}${last}.pdf`;
   }
 
   function enableDrag(panel, handle) {
@@ -401,7 +423,7 @@
           <summary style="cursor:pointer; font-size:11.5px; color:#333; font-weight:bold;">詳細設定（ファイル名・CSV等）</summary>
           <div style="margin-top:8px;">
             <label style="display:block; margin-bottom:3px; color:#444; font-size:11px;">領収書の宛名（未発行の注文に自動入力）</label>
-            <input type="text" id="rkt-receipt-name" placeholder="例: 株式会社〇〇 / 氏名" style="width:100%; padding:4px 6px; border:1px solid #ccc; border-radius:4px; font-size:11.5px; margin-bottom:8px;" />
+            <input type="text" id="rkt-receipt-name" maxlength="60" placeholder="例: 株式会社〇〇 / 氏名" style="width:100%; padding:4px 6px; border:1px solid #ccc; border-radius:4px; font-size:11.5px; margin-bottom:8px;" />
 
             <label style="display:block; margin-bottom:3px; color:#444; font-size:11px;">ファイル名プリセット</label>
             <select id="rkt-filename-preset" style="width:100%; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:11.5px; margin-bottom:6px;">
@@ -411,7 +433,7 @@
               <option value="{dateIso}_Rakuten_{title}_{price}">freee・MF向け（日付_商品名_金額）</option>
             </select>
             <label style="display:block; margin-bottom:3px; color:#444; font-size:11px;">ファイル名形式（{date} {dateIso} {price} {orderId} {title} {year}）</label>
-            <input type="text" id="rkt-filename-tpl" style="width:100%; padding:4px 6px; border:1px solid #ccc; border-radius:4px; font-size:11.5px; margin-bottom:8px;" />
+            <input type="text" id="rkt-filename-tpl" maxlength="120" style="width:100%; padding:4px 6px; border:1px solid #ccc; border-radius:4px; font-size:11.5px; margin-bottom:8px;" />
 
             <label style="display:block; margin-bottom:3px; color:#444; font-size:11px;">保存形式</label>
             <select id="rkt-output-mode" style="width:100%; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:11.5px; margin-bottom:6px;">
