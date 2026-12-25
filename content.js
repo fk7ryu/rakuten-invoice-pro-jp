@@ -922,6 +922,11 @@
   async function scanOrdersProcess() {
     if (isProcessing) return;
 
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      updateStatus('インターネットに接続されていません。通信状態を確認してから再度お試しください。');
+      return;
+    }
+
     const dateFrom = document.getElementById('rkt-date-from').value;
     const dateTo = document.getElementById('rkt-date-to').value;
     if (dateFrom && dateTo && dateFrom > dateTo) {
@@ -973,6 +978,10 @@
   async function launchDownload(itemsToDownload) {
     if (!isContextValid()) {
       handleInvalidContext();
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      updateStatus('インターネットに接続されていません。通信状態を確認してから再度お試しください。');
       return;
     }
 
