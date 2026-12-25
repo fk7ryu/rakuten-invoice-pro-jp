@@ -1051,6 +1051,18 @@
 
   injectControlUI().then(() => {
     if (!isContextValid()) return;
+    // 処理中にリロード（F5）された場合でも進捗表示・中止ボタンを復元する
+    try {
+      chrome.runtime.sendMessage({ action: 'GET_RUN_STATUS' }, (res) => {
+        if (chrome.runtime.lastError) return;
+        if (res && res.isRunning) {
+          setRunningState(true);
+          const st = res.status;
+          const percent = st && st.total > 0 ? Math.round((st.current / st.total) * 100) : 0;
+          updateStatus((st && st.statusText) || 'バックグラウンドでPDF保存を実行中です...', percent);
+        }
+      });
+    } catch (_) {}
     chrome.storage.local.get(['rktScanState'], (res) => {
       const state = res && res.rktScanState;
       if (state && state.isScanning) {
