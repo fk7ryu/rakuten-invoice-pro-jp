@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="ja">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>楽天領収書一括ダウンローダー | 公式PDF・ZIP・会計ソフトCSV対応</title>
   <link rel="icon" type="image/png" href="./images/icon.png" />
-  <meta name="description" content="楽天市場・楽天ブックスの購入履歴から公式領収書PDFを一括保存＆自動リネーム。宛名自動入力、ZIP一括保存、freee・マネーフォワード・弥生会計向けCSV出力に対応したChrome拡張機能です。" />
+  <meta name="description"
+    content="楽天市場・楽天ブックスの購入履歴から公式領収書PDFを一括保存＆自動リネーム。宛名自動入力、ZIP一括保存、freee・マネーフォワード・弥生会計向けCSV出力に対応したChrome拡張機能です。" />
   <meta property="og:title" content="楽天領収書一括ダウンローダー | 公式PDF・ZIP・会計ソフトCSV対応" />
   <meta property="og:description" content="楽天市場の購入履歴から宛名自動入力で公式領収書をPDF/ZIP一括保存＆自動リネーム。freee・MF・弥生CSV出力対応。" />
   <meta property="og:type" content="website" />
@@ -16,8 +18,17 @@
   <meta name="twitter:description" content="確定申告・経理作業をワンクリックで自動化。楽天市場の領収書PDF・ZIP一括保存＆freee/MF/弥生CSV対応。" />
   <meta name="twitter:image" content="https://fk7ryu.github.io/rakuten-invoice-pro-jp/images/ogp.jpg" />
   <style>
-    :root { --brand: #BF0000; --dark: #161E2E; --text: #334155; --bg: #f8fafc; }
-    * { box-sizing: border-box; }
+    :root {
+      --brand: #BF0000;
+      --dark: #161E2E;
+      --text: #334155;
+      --bg: #f8fafc;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       margin: 0;
       font-family: "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
@@ -25,11 +36,13 @@
       background: var(--bg);
       line-height: 1.7;
     }
+
     .nav {
       background: #0f172a;
       border-bottom: 1px solid #1e293b;
       padding: 10px 20px;
     }
+
     .nav-inner {
       max-width: 920px;
       margin: 0 auto;
@@ -40,6 +53,7 @@
       gap: 10px;
       font-size: 13px;
     }
+
     .nav-brand {
       display: flex;
       align-items: center;
@@ -48,11 +62,33 @@
       font-weight: bold;
       text-decoration: none;
     }
-    .nav-brand img { width: 24px; height: 24px; border-radius: 5px; }
-    .nav-links { display: flex; gap: 14px; align-items: center; }
-    .nav-links a { color: #cbd5e1; text-decoration: none; }
-    .nav-links a:hover { color: #fff; }
-    .nav-links a.active { color: #ff5252; font-weight: bold; }
+
+    .nav-brand img {
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+    }
+
+    .nav-links a {
+      color: #cbd5e1;
+      text-decoration: none;
+    }
+
+    .nav-links a:hover {
+      color: #fff;
+    }
+
+    .nav-links a.active {
+      color: #ff5252;
+      font-weight: bold;
+    }
+
     header {
       background: linear-gradient(135deg, #161E2E 0%, #1e293b 100%);
       color: #fff;
@@ -60,6 +96,7 @@
       text-align: center;
       border-bottom: 4px solid var(--brand);
     }
+
     .hero-icon {
       width: 72px;
       height: 72px;
@@ -67,8 +104,19 @@
       box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
       margin-bottom: 16px;
     }
-    header h1 { margin: 0 0 12px; font-size: 30px; }
-    header p { margin: 0 auto 24px; max-width: 640px; color: #cbd5e1; font-size: 15px; }
+
+    header h1 {
+      margin: 0 0 12px;
+      font-size: 30px;
+    }
+
+    header p {
+      margin: 0 auto 24px;
+      max-width: 640px;
+      color: #cbd5e1;
+      font-size: 15px;
+    }
+
     .badge {
       display: inline-block;
       background: var(--brand);
@@ -79,6 +127,7 @@
       border-radius: 999px;
       margin-bottom: 14px;
     }
+
     .cta-btn {
       display: inline-block;
       background: linear-gradient(180deg, #e11d48 0%, #BF0000 100%);
@@ -90,9 +139,23 @@
       font-size: 15.5px;
       box-shadow: 0 4px 14px rgba(191, 0, 0, 0.4);
     }
-    .cta-btn:hover { filter: brightness(0.95); }
-    .cta-note { margin-top: 10px; font-size: 12.5px; color: #94a3b8; }
-    main { max-width: 920px; margin: 32px auto; padding: 0 20px; }
+
+    .cta-btn:hover {
+      filter: brightness(0.95);
+    }
+
+    .cta-note {
+      margin-top: 10px;
+      font-size: 12.5px;
+      color: #94a3b8;
+    }
+
+    main {
+      max-width: 920px;
+      margin: 32px auto;
+      padding: 0 20px;
+    }
+
     section {
       background: #fff;
       border-radius: 12px;
@@ -101,6 +164,7 @@
       box-shadow: 0 2px 12px rgba(15, 23, 42, 0.05);
       border: 1px solid #e2e8f0;
     }
+
     h2 {
       margin-top: 0;
       font-size: 20px;
@@ -108,20 +172,32 @@
       border-left: 4px solid var(--brand);
       padding-left: 12px;
     }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
       gap: 16px;
       margin-top: 16px;
     }
+
     .box {
       border: 1px solid #e2e8f0;
       border-radius: 10px;
       padding: 18px;
       background: #f8fafc;
     }
-    .box h3 { margin: 0 0 8px; font-size: 15.5px; color: var(--dark); }
-    .box p { margin: 0; font-size: 13.5px; }
+
+    .box h3 {
+      margin: 0 0 8px;
+      font-size: 15.5px;
+      color: var(--dark);
+    }
+
+    .box p {
+      margin: 0;
+      font-size: 13.5px;
+    }
+
     .step-badge {
       display: inline-block;
       background: var(--brand);
@@ -132,8 +208,19 @@
       border-radius: 999px;
       margin-bottom: 8px;
     }
-    .price-card.pro { border: 2px solid var(--brand); background: #fff5f5; }
-    .price { font-size: 22px; font-weight: bold; color: var(--dark); margin: 8px 0; }
+
+    .price-card.pro {
+      border: 2px solid var(--brand);
+      background: #fff5f5;
+    }
+
+    .price {
+      font-size: 22px;
+      font-weight: bold;
+      color: var(--dark);
+      margin: 8px 0;
+    }
+
     .screenshot-img {
       width: 100%;
       border-radius: 10px;
@@ -141,6 +228,7 @@
       display: block;
       margin-top: 14px;
     }
+
     .sibling-banner {
       display: flex;
       justify-content: space-between;
@@ -152,6 +240,7 @@
       border-radius: 10px;
       padding: 18px 22px;
     }
+
     .sibling-btn {
       background: #FF9900;
       color: #111;
@@ -161,16 +250,55 @@
       border-radius: 7px;
       font-size: 13.5px;
     }
-    details.faq-item { border-bottom: 1px solid #e2e8f0; padding: 12px 0; }
-    details.faq-item summary { font-weight: bold; color: var(--dark); cursor: pointer; }
-    details.faq-item p { margin: 8px 0 0; font-size: 14px; }
-    table { width: 100%; border-collapse: collapse; font-size: 14px; }
-    th, td { border-bottom: 1px solid #e2e8f0; padding: 10px 8px; text-align: left; vertical-align: top; }
-    th { width: 30%; color: var(--dark); }
-    footer { text-align: center; padding: 24px 20px 44px; font-size: 13px; color: #64748b; }
-    a { color: #BF0000; }
+
+    details.faq-item {
+      border-bottom: 1px solid #e2e8f0;
+      padding: 12px 0;
+    }
+
+    details.faq-item summary {
+      font-weight: bold;
+      color: var(--dark);
+      cursor: pointer;
+    }
+
+    details.faq-item p {
+      margin: 8px 0 0;
+      font-size: 14px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    th,
+    td {
+      border-bottom: 1px solid #e2e8f0;
+      padding: 10px 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      width: 30%;
+      color: var(--dark);
+    }
+
+    footer {
+      text-align: center;
+      padding: 24px 20px 44px;
+      font-size: 13px;
+      color: #64748b;
+    }
+
+    a {
+      color: #BF0000;
+    }
   </style>
 </head>
+
 <body>
   <nav class="nav">
     <div class="nav-inner">
@@ -181,7 +309,8 @@
       <div class="nav-links">
         <a href="https://fk7ryu.github.io/amazon-invoice-pro-jp/">Amazon版</a>
         <a class="active" href="https://fk7ryu.github.io/rakuten-invoice-pro-jp/">楽天市場版</a>
-        <a href="mailto:fk7ryu@gmail.com?subject=%E3%80%90%E6%A5%BD%E5%A4%A9%E9%A0%98%E5%8F%8E%E6%9B%B8%E3%83%84%E3%83%BC%E3%83%AB%E3%80%91%E3%81%8A%E5%95%8F%E3%81%84%E5%90%88%E3%82%8F%E3%81%9B">お問い合わせ</a>
+        <a
+          href="mailto:fk7ryu@gmail.com?subject=%E3%80%90%E6%A5%BD%E5%A4%A9%E9%A0%98%E5%8F%8E%E6%9B%B8%E3%83%84%E3%83%BC%E3%83%AB%E3%80%91%E3%81%8A%E5%95%8F%E3%81%84%E5%90%88%E3%82%8F%E3%81%9B">お問い合わせ</a>
       </div>
     </div>
   </nav>
@@ -191,7 +320,8 @@
     <div class="badge">Google Chrome 拡張機能 / v1.1</div>
     <h1>楽天領収書一括ダウンローダー</h1>
     <p>確定申告・月次経理・経費精算のために、楽天市場の購入履歴から宛名自動入力＋公式領収書PDF＆ZIPを一括保存し、freee・マネーフォワード・弥生会計向けのCSVまで出力する業務効率化ツールです。</p>
-    <a class="cta-btn" href="https://chromewebstore.google.com/detail/jngiplcihhpbmdhkjkhfkcjahlagflan" target="_blank" rel="noopener">Chrome ウェブストアで追加する（無料）</a>
+    <a class="cta-btn" href="https://chromewebstore.google.com/detail/jngiplcihhpbmdhkjkhfkcjahlagflan" target="_blank"
+      rel="noopener">Chrome ウェブストアで追加する（無料）</a>
     <div class="cta-note">※ 月10件まで無料でお試し可能 ・ 外部サーバー送信なし（完全ローカル処理）</div>
   </header>
 
@@ -275,11 +405,15 @@
       </details>
       <details class="faq-item">
         <summary>領収書が未発行の注文や、楽天ブックスの注文でも取得できますか？</summary>
-        <p>はい。詳細設定の「領収書の宛名」を設定しておくと、未発行の注文でも自動で宛名を入力して発行・PDF保存を行います。通常の楽天市場ショップだけでなく、<strong>楽天ブックス</strong>の領収書発行にも対応しています。</p>
+        <p>
+          はい。詳細設定の「領収書の宛名」を設定しておくと、未発行の注文でも自動で宛名を入力して発行・PDF保存を行います。通常の楽天市場ショップだけでなく、<strong>楽天ブックス</strong>の領収書発行にも対応しています。
+        </p>
       </details>
       <details class="faq-item">
         <summary>領収書が出力される条件・対象外の注文はありますか？</summary>
-        <p>楽天市場の仕様上、<strong>商品の発送が完了しお支払いが確定している注文</strong>（手動で注文詳細を開いた際に「発行する」ボタンが表示されている注文）が対象です。発送前・決済確定前の注文や、代金引換・コンビニ払い・後払い決済（配送会社や店頭の受領証が領収書となるもの）、ふるさと納税・一部非対応ショップは対象外となります。</p>
+        <p>
+          楽天市場の仕様上、<strong>商品の発送が完了しお支払いが確定している注文</strong>（手動で注文詳細を開いた際に「発行する」ボタンが表示されている注文）が対象です。発送前・決済確定前の注文や、代金引換・コンビニ払い・後払い決済（配送会社や店頭の受領証が領収書となるもの）、ふるさと納税・一部非対応ショップは対象外となります。
+        </p>
       </details>
       <details class="faq-item">
         <summary>出力したCSVはExcelや会計ソフトで文字化けしませんか？</summary>
@@ -294,12 +428,31 @@
     <section>
       <h2>特定商取引法に基づく表記</h2>
       <table>
-        <tr><th>サービス名</th><td>楽天領収書一括ダウンローダー（Google Chrome拡張機能）</td></tr>
-        <tr><th>販売価格</th><td>Proプラン：買い切り 1,480円（税込） / 月額プラン 299円（税込）</td></tr>
-        <tr><th>お支払い方法</th><td>クレジットカード決済（ExtensionPay / Stripe経由）</td></tr>
-        <tr><th>引渡時期</th><td>決済完了後、即時にProプラン機能が有効化されます。</td></tr>
-        <tr><th>返品・キャンセル</th><td>デジタルコンテンツの性質上、決済完了後の返金には原則対応しておりません。月額プランはStripeカスタマーポータルよりいつでも解約可能です。</td></tr>
-        <tr><th>運営者・連絡先</th><td>連絡先メールアドレス: <a href="mailto:fk7ryu@gmail.com">fk7ryu@gmail.com</a><br />※ 所在地・電話番号については、ご請求があった場合遅滞なく開示いたします。</td></tr>
+        <tr>
+          <th>サービス名</th>
+          <td>楽天領収書一括ダウンローダー（Google Chrome拡張機能）</td>
+        </tr>
+        <tr>
+          <th>販売価格</th>
+          <td>Proプラン：買い切り 1,480円（税込） / 月額プラン 299円（税込）</td>
+        </tr>
+        <tr>
+          <th>お支払い方法</th>
+          <td>クレジットカード決済（ExtensionPay / Stripe経由）</td>
+        </tr>
+        <tr>
+          <th>引渡時期</th>
+          <td>決済完了後、即時にProプラン機能が有効化されます。</td>
+        </tr>
+        <tr>
+          <th>返品・キャンセル</th>
+          <td>デジタルコンテンツの性質上、決済完了後の返金には原則対応しておりません。月額プランはStripeカスタマーポータルよりいつでも解約可能です。</td>
+        </tr>
+        <tr>
+          <th>運営者・連絡先</th>
+          <td>連絡先メールアドレス: <a href="mailto:fk7ryu@gmail.com">fk7ryu@gmail.com</a><br />※
+            所在地・電話番号については、ご請求があった場合遅滞なく開示いたします。</td>
+        </tr>
       </table>
     </section>
   </main>
@@ -308,9 +461,11 @@
     <p>
       <a href="./privacy.html">プライバシーポリシー</a> ・
       <a href="https://fk7ryu.github.io/amazon-invoice-pro-jp/">Amazon版</a> ・
-      <a href="mailto:fk7ryu@gmail.com?subject=%E3%80%90%E6%A5%BD%E5%A4%A9%E9%A0%98%E5%8F%8E%E6%9B%B8%E3%83%84%E3%83%BC%E3%83%AB%E3%80%91%E4%B8%8D%E5%85%B7%E5%90%88%E3%83%BB%E3%81%94%E8%A6%81%E6%9C%9B">不具合報告・ご要望</a>
+      <a
+        href="mailto:fk7ryu@gmail.com?subject=%E3%80%90%E6%A5%BD%E5%A4%A9%E9%A0%98%E5%8F%8E%E6%9B%B8%E3%83%84%E3%83%BC%E3%83%AB%E3%80%91%E4%B8%8D%E5%85%B7%E5%90%88%E3%83%BB%E3%81%94%E8%A6%81%E6%9C%9B">不具合報告・ご要望</a>
     </p>
     <p>&copy; 2026 楽天領収書一括ダウンローダー</p>
   </footer>
 </body>
+
 </html>
