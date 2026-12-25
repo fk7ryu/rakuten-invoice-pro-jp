@@ -318,7 +318,7 @@
     listEl.innerHTML = items
       .map(
         (it, idx) => `
-        <label class="rkt-item-row" data-search="${escapeHtml((it.title + ' ' + it.orderId + ' ' + (it.dateIso || it.date)).toLowerCase())}" style="
+        <label class="rkt-item-row" data-search="${escapeHtml((it.title + ' ' + it.orderId + ' ' + (it.dateIso || it.date)).normalize('NFKC').toLowerCase())}" style="
           display:flex; align-items:flex-start; gap:6px; padding:5px 4px; border-bottom:1px solid #f0f0f0; cursor:pointer; font-size:11px;
         ">
           <input type="checkbox" class="rkt-item-check" data-index="${idx}" checked style="margin-top:2px;" />
@@ -623,7 +623,7 @@
     });
 
     document.getElementById('rkt-filter-input').addEventListener('input', (e) => {
-      const q = e.target.value.trim().toLowerCase();
+      const q = e.target.value.normalize('NFKC').trim().toLowerCase();
       document.querySelectorAll('#rkt-preview-list .rkt-item-row').forEach((row) => {
         const hay = row.getAttribute('data-search') || '';
         row.style.display = !q || hay.includes(q) ? 'flex' : 'none';
