@@ -367,6 +367,10 @@
       left: ${initLeft}px;
       z-index: 999999;
       width: 300px;
+      max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      box-sizing: border-box;
       padding: 12px 14px;
       background: #ffffff;
       border: 2px solid #BF0000;
