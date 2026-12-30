@@ -29,8 +29,11 @@ function toHyphenDate(item) {
  * @param {Array} items - 完了した注文アイテム一覧
  * @param {'standard'|'freee'|'mf'|'yayoi'} format - 出力形式
  * @param {string} vendorName - 取引先名（例: 'Amazon.co.jp' / '楽天市場'）
+ * @param {{ debitAccount?: string, creditAccount?: string }} [options] - 勘定科目カスタム設定
  */
-function buildFormattedCsv(items, format, vendorName) {
+function buildFormattedCsv(items, format, vendorName, options = {}) {
+  const debitAccount = String(options.debitAccount || '').trim() || '消耗品費';
+  const creditAccount = String(options.creditAccount || '').trim() || '未払金';
   let header = [];
   let rows = [];
   let fileSuffix = '一覧';
@@ -45,7 +48,7 @@ function buildFormattedCsv(items, format, vendorName) {
       toHyphenDate(it),
       '',
       vendorName,
-      '消耗品費',
+      debitAccount,
       '課対仕入10%',
       it.priceNum || '0',
       '内税',
@@ -62,14 +65,14 @@ function buildFormattedCsv(items, format, vendorName) {
     rows = items.map((it, idx) => [
       String(idx + 1),
       toSlashDate(it),
-      '消耗品費',
+      debitAccount,
       '',
       '',
       vendorName,
       '課仕 10%',
       '',
       it.priceNum || '0',
-      '未払金',
+      creditAccount,
       '',
       '',
       vendorName,
@@ -88,13 +91,13 @@ function buildFormattedCsv(items, format, vendorName) {
       String(idx + 1),
       '',
       toSlashDate(it),
-      '消耗品費',
+      debitAccount,
       '',
       '',
       '課対仕入10%',
       it.priceNum || '0',
       '',
-      '未払金',
+      creditAccount,
       '',
       '',
       '対象外',

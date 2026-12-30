@@ -16,7 +16,9 @@
     zipOutput: false,
     skipDownloaded: false,
     exportCsv: true,
-    csvFormat: 'standard'
+    csvFormat: 'standard',
+    debitAccount: '消耗品費',
+    creditAccount: '未払金'
   };
 
   function isContextValid() {
@@ -78,6 +80,8 @@
     const csvCheckbox = document.getElementById('rkt-export-csv');
     const csvLabel = document.getElementById('rkt-csv-label');
     const csvFormatSelect = document.getElementById('rkt-csv-format');
+    const debitAccountInput = document.getElementById('rkt-debit-account');
+    const creditAccountInput = document.getElementById('rkt-credit-account');
 
     if (!badgeEl) return;
 
@@ -89,6 +93,8 @@
       if (upgradeBtn) upgradeBtn.style.display = 'none';
       if (csvCheckbox) csvCheckbox.disabled = false;
       if (csvFormatSelect) csvFormatSelect.disabled = false;
+      if (debitAccountInput) debitAccountInput.disabled = false;
+      if (creditAccountInput) creditAccountInput.disabled = false;
       if (csvLabel) csvLabel.textContent = '会計ソフト用CSVも同時に保存';
     } else {
       badgeEl.textContent = `無料枠: 今月あと ${license.remaining}/${license.monthlyLimit}件`;
@@ -101,6 +107,8 @@
         csvCheckbox.disabled = true;
       }
       if (csvFormatSelect) csvFormatSelect.disabled = true;
+      if (debitAccountInput) debitAccountInput.disabled = true;
+      if (creditAccountInput) creditAccountInput.disabled = true;
       if (csvLabel) csvLabel.textContent = '会計ソフト用CSVも同時に保存 (Pro限定)';
     }
   }
@@ -412,15 +420,21 @@
           </select>
         </div>
 
-        <div style="display:flex; gap:6px; margin-bottom:8px;">
+        <div style="display:flex; gap:6px; margin-bottom:5px;">
           <div style="flex:1;">
             <label style="display:block; margin-bottom:2px; color:#444; font-size:11px;">開始日</label>
-            <input type="date" id="rkt-date-from" style="width:100%; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:11.5px;" />
+            <input type="date" id="rkt-date-from" style="width:100%; box-sizing:border-box; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:11.5px;" />
           </div>
           <div style="flex:1;">
             <label style="display:block; margin-bottom:2px; color:#444; font-size:11px;">終了日</label>
-            <input type="date" id="rkt-date-to" style="width:100%; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:11.5px;" />
+            <input type="date" id="rkt-date-to" style="width:100%; box-sizing:border-box; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:11.5px;" />
           </div>
+        </div>
+        <div style="display:flex; gap:4px; margin-bottom:8px;">
+          <button type="button" class="rkt-quick-range" data-range="this_month" style="flex:1; padding:3px 2px; font-size:10.5px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:4px; cursor:pointer; color:#334155;">今月</button>
+          <button type="button" class="rkt-quick-range" data-range="last_month" style="flex:1; padding:3px 2px; font-size:10.5px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:4px; cursor:pointer; color:#334155;">先月</button>
+          <button type="button" class="rkt-quick-range" data-range="this_year" style="flex:1; padding:3px 2px; font-size:10.5px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:4px; cursor:pointer; color:#334155;">今年</button>
+          <button type="button" class="rkt-quick-range" data-range="last_year" style="flex:1; padding:3px 2px; font-size:10.5px; background:#fff5f5; border:1px solid #bf0000; border-radius:4px; cursor:pointer; color:#991b1b; font-weight:bold;">昨年1年</button>
         </div>
 
         <details id="rkt-advanced-details" style="margin-bottom:8px; border:1px solid #eee; border-radius:4px; padding:6px 8px; background:#fafafa;">
@@ -461,12 +475,41 @@
               <span id="rkt-csv-label">会計ソフト用CSVも同時に保存</span>
             </label>
 
-            <select id="rkt-csv-format" style="width:100%; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:11px; margin-bottom:8px;">
+            <select id="rkt-csv-format" style="width:100%; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:11px; margin-bottom:6px;">
               <option value="standard">標準一覧（Excel確認用）</option>
               <option value="freee">freee会計 インポート形式</option>
               <option value="mf">マネーフォワード クラウド仕訳形式</option>
               <option value="yayoi">弥生会計 仕訳インポート形式</option>
             </select>
+
+            <div id="rkt-csv-accounts-wrap" style="display:none; gap:6px; margin-bottom:8px;">
+              <div style="flex:1;">
+                <label style="display:block; margin-bottom:2px; color:#444; font-size:10.5px;">勘定科目（借方）</label>
+                <input type="text" id="rkt-debit-account" list="rkt-debit-list" maxlength="30" placeholder="消耗品費" style="width:100%; box-sizing:border-box; padding:3px 5px; border:1px solid #ccc; border-radius:4px; font-size:11px;" />
+                <datalist id="rkt-debit-list">
+                  <option value="消耗品費"></option>
+                  <option value="新聞図書費"></option>
+                  <option value="事務用品費"></option>
+                  <option value="通信費"></option>
+                  <option value="旅費交通費"></option>
+                  <option value="接待交際費"></option>
+                  <option value="会議費"></option>
+                  <option value="水道光熱費"></option>
+                  <option value="雑費"></option>
+                </datalist>
+              </div>
+              <div id="rkt-credit-wrap" style="flex:1;">
+                <label style="display:block; margin-bottom:2px; color:#444; font-size:10.5px;">貸方科目</label>
+                <input type="text" id="rkt-credit-account" list="rkt-credit-list" maxlength="30" placeholder="未払金" style="width:100%; box-sizing:border-box; padding:3px 5px; border:1px solid #ccc; border-radius:4px; font-size:11px;" />
+                <datalist id="rkt-credit-list">
+                  <option value="未払金"></option>
+                  <option value="事業主借"></option>
+                  <option value="クレジットカード"></option>
+                  <option value="普通預金"></option>
+                  <option value="現金"></option>
+                </datalist>
+              </div>
+            </div>
 
             <button id="rkt-clear-history-btn" type="button" style="
               background:#fff; border:1px solid #ccc; border-radius:4px; padding:3px 8px; font-size:11px; color:#555; cursor:pointer;
@@ -544,6 +587,16 @@
     document.getElementById('rkt-skip-downloaded').checked = settings.skipDownloaded;
     document.getElementById('rkt-export-csv').checked = settings.exportCsv;
     document.getElementById('rkt-csv-format').value = settings.csvFormat || 'standard';
+    document.getElementById('rkt-debit-account').value = settings.debitAccount || '消耗品費';
+    document.getElementById('rkt-credit-account').value = settings.creditAccount || '未払金';
+    const toggleCsvAccountsOption = () => {
+      const fmt = document.getElementById('rkt-csv-format').value;
+      const wrap = document.getElementById('rkt-csv-accounts-wrap');
+      const creditWrap = document.getElementById('rkt-credit-wrap');
+      if (wrap) wrap.style.display = fmt === 'standard' ? 'none' : 'flex';
+      if (creditWrap) creditWrap.style.display = fmt === 'freee' ? 'none' : 'block';
+    };
+    toggleCsvAccountsOption();
 
     const presetEl = document.getElementById('rkt-filename-preset');
     const tplEl = document.getElementById('rkt-filename-tpl');
@@ -564,9 +617,45 @@
         zipOutput: document.getElementById('rkt-output-mode').value === 'zip',
         skipDownloaded: document.getElementById('rkt-skip-downloaded').checked,
         exportCsv: document.getElementById('rkt-export-csv').checked,
-        csvFormat: document.getElementById('rkt-csv-format').value
+        csvFormat: document.getElementById('rkt-csv-format').value,
+        debitAccount: document.getElementById('rkt-debit-account').value.trim() || '消耗品費',
+        creditAccount: document.getElementById('rkt-credit-account').value.trim() || '未払金'
       });
     };
+
+    const formatLocalIso = (d) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    panel.querySelectorAll('.rkt-quick-range').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const range = btn.getAttribute('data-range');
+        const now = new Date();
+        const y = now.getFullYear();
+        const m = now.getMonth();
+        let fromDate;
+        let toDate;
+        if (range === 'this_month') {
+          fromDate = new Date(y, m, 1);
+          toDate = new Date(y, m + 1, 0);
+        } else if (range === 'last_month') {
+          fromDate = new Date(y, m - 1, 1);
+          toDate = new Date(y, m, 0);
+        } else if (range === 'this_year') {
+          fromDate = new Date(y, 0, 1);
+          toDate = new Date(y, 11, 31);
+          document.getElementById('rkt-fetch-depth').value = '99';
+        } else if (range === 'last_year') {
+          fromDate = new Date(y - 1, 0, 1);
+          toDate = new Date(y - 1, 11, 31);
+          document.getElementById('rkt-fetch-depth').value = '99';
+        }
+        if (fromDate && toDate) {
+          document.getElementById('rkt-date-from').value = formatLocalIso(fromDate);
+          document.getElementById('rkt-date-to').value = formatLocalIso(toDate);
+          syncSettings();
+          updateStatus(`期間をセットしました: ${formatLocalIso(fromDate)} 〜 ${formatLocalIso(toDate)}`);
+        }
+      });
+    });
 
     presetEl.addEventListener('change', () => {
       if (presetEl.value !== 'custom') {
@@ -581,6 +670,7 @@
     });
 
     document.getElementById('rkt-output-mode').addEventListener('change', toggleSummaryCoverOption);
+    document.getElementById('rkt-csv-format').addEventListener('change', toggleCsvAccountsOption);
 
     [
       'rkt-fetch-depth',
@@ -592,7 +682,9 @@
       'rkt-summary-cover',
       'rkt-skip-downloaded',
       'rkt-export-csv',
-      'rkt-csv-format'
+      'rkt-csv-format',
+      'rkt-debit-account',
+      'rkt-credit-account'
     ].forEach((id) => {
       document.getElementById(id).addEventListener('change', syncSettings);
     });
@@ -1041,12 +1133,14 @@
 
     const exportCsv = license.isPaid && document.getElementById('rkt-export-csv').checked;
     const csvFormat = document.getElementById('rkt-csv-format').value || 'standard';
+    const debitAccount = document.getElementById('rkt-debit-account').value.trim() || '消耗品費';
+    const creditAccount = document.getElementById('rkt-credit-account').value.trim() || '未払金';
     const includeSummaryCover = document.getElementById('rkt-summary-cover').checked;
     const receiptName = document.getElementById('rkt-receipt-name').value.trim();
     try {
       chrome.runtime.sendMessage({
         action: 'START_DOWNLOAD',
-        payload: { items: targetItems, exportCsv, receiptName, csvFormat, zipOutput, mergePdfOutput, includeSummaryCover, outputMode }
+        payload: { items: targetItems, exportCsv, receiptName, csvFormat, debitAccount, creditAccount, zipOutput, mergePdfOutput, includeSummaryCover, outputMode }
       });
     } catch (_) {
       setRunningState(false);

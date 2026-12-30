@@ -191,13 +191,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       );
       return;
     }
-    const { items, exportCsv, receiptName, csvFormat, zipOutput, mergePdfOutput, includeSummaryCover } = message.payload;
+    const { items, exportCsv, receiptName, csvFormat, zipOutput, mergePdfOutput, includeSummaryCover, debitAccount, creditAccount } = message.payload;
     processPdfQueue(items, exportCsv, sourceTabId, {
       receiptName: receiptName || '',
       csvFormat: csvFormat || 'standard',
       zipOutput: Boolean(zipOutput),
       mergePdfOutput: Boolean(mergePdfOutput),
-      includeSummaryCover: includeSummaryCover !== false
+      includeSummaryCover: includeSummaryCover !== false,
+      debitAccount: String(debitAccount || '').trim() || '消耗品費',
+      creditAccount: String(creditAccount || '').trim() || '未払金'
     });
   } else if (message.action === 'CANCEL_DOWNLOAD') {
     isCancelled = true;
@@ -1216,6 +1218,8 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
   const zipOutput = Boolean(options.zipOutput);
   const mergePdfOutput = Boolean(options.mergePdfOutput);
   const includeSummaryCover = options.includeSummaryCover !== false;
+  const debitAccount = String(options.debitAccount || '').trim() || '消耗品費';
+  const creditAccount = String(options.creditAccount || '').trim() || '未払金';
   const collectInMemory = zipOutput || mergePdfOutput;
 
   isRunning = true;
@@ -1392,7 +1396,10 @@ async function processPdfQueue(rawItems, exportCsv, sourceTabId, options = {}) {
     // Proプランのみ会計ソフト別CSV生成
     let csvInfo = null;
     if (!isCancelled && allowCsv && completedItems.length > 0) {
-      csvInfo = buildFormattedCsv(completedItems, csvFormat, '楽天市場');
+      csvInfo = buildFormattedCsv(completedItems, csvFormat, '楽天市場', {
+        debitAccount,
+        creditAccount
+      });
     }
 
     // 結合PDF / ZIP出力 / CSV出力を先に完了させてから無料枠・取得済み履歴を記録する
